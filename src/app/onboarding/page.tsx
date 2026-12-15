@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { signOut } from "@/app/(auth)/actions";
+import { leftBehind } from "@/lib/expenses";
 import { getRemovalNotice } from "@/lib/households";
+import { formatAmount } from "@/lib/money";
 import { getHouseholdFor, requireUser } from "@/lib/session";
 import { CreateHouseholdForm, JoinHouseholdForm } from "./onboarding-forms";
 import { getT } from "@/lib/i18n/server";
@@ -17,6 +19,8 @@ export default async function OnboardingPage({ searchParams }: PageProps<"/onboa
   const left = (await searchParams).left === "1";
   if (await getHouseholdFor(user.id)) redirect("/home");
   const removed = left ? null : await getRemovalNotice(user.id);
+  // What they still owe and are owed where they used to live: their own lines only, to read.
+  const debts = await leftBehind(user.id, new Date());
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col gap-10 p-6 pt-10">
@@ -31,6 +35,28 @@ export default async function OnboardingPage({ searchParams }: PageProps<"/onboa
         </p>
       ) : null}
       <h1 className="type-display text-5xl break-words">{t`Hi ${user.name}. Where do you live?`}</h1>
+
+      {debts.map((place) => {
+        const money = (amount: number) => formatAmount(amount, place.currency);
+        return (
+          <section key={place.householdId} className="flex flex-col gap-2 rounded-3xl bg-heather/30 p-5" data-testid="left-behind">
+            <h2 className="type-display text-3xl break-words">{t`Still open in ${place.householdName}`}</h2>
+            <ul className="flex flex-col">
+              {[...place.owe.map((debt) => ({ debt, owing: true })), ...place.owed.map((debt) => ({ debt, owing: false }))].map(({ debt, owing }) => (
+                <li key={`${debt.from}-${debt.to}`} className="flex flex-col border-b-2 border-ink/15 py-2">
+                  <span className="text-lg font-semibold break-words">{owing ? t`You owe ${debt.name} ${money(debt.amount)}` : t`${debt.name} owes you ${money(debt.amount)}`}</span>
+                  {debt.waiting > 0 ? (
+                    <span className="font-semibold text-barn">
+                      {owing ? t`Of which ${money(debt.waiting)} is waiting for ${debt.name} to confirm.` : t`Of which ${money(debt.waiting)} is recorded as paid and counts within 7 days.`}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <p className="text-sm text-ink-soft">{t("You moved out, so you can only read this. Settle it with them directly: they can record it in Kubbe when the money has arrived.")}</p>
+          </section>
+        );
+      })}
 
       <section className="flex flex-col gap-4">
         <h2 className="type-display text-3xl">{t("Start a household")}</h2>

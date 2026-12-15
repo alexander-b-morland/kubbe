@@ -111,4 +111,16 @@ describe("buildToDos", () => {
     });
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
   });
+
+  it("asks the person owed to confirm a repayment, before what they owe themselves", () => {
+    const items = buildToDos({
+      ...nothing,
+      owe: [{ to: "ida", name: "Ida", amount: "50 kr" }],
+      confirm: [{ id: "r1", name: "Thea", amount: "150 kr" }],
+      refused: [{ id: "r2", name: "Sindre", amount: "20 kr" }],
+    });
+    expect(items.map((item) => item.what)).toEqual(["Confirm that Thea paid you 150 kr", "Sindre never got your 20 kr", "Pay Ida 50 kr"]);
+    expect(items.every((item) => item.area === "expenses" && item.href === "/expenses")).toBe(true);
+    expect(new Set(items.map((item) => item.key)).size).toBe(3);
+  });
 });

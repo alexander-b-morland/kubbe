@@ -190,23 +190,87 @@ test("shopping leads to expenses, and expenses to being square", async ({ browse
   await knut.goto("/expenses");
   await expect(headline(knut)).toHaveText("You're owed 50 kr");
 
-  // --- Ida pays, and marks it ---
+  // --- Ida pays part of it and records that: it waits for Knut, and nothing looks paid yet ---
   await seen(ida, "money").getByRole("link").click();
   await expect(headline(ida)).toHaveText("You owe 50 kr");
   const settle = seen(ida, "settle");
-  await expect(settle).toContainText("You pay Knut 50 kr");
+  await expect(settle).toContainText("You owe Knut 50 kr");
   await ida.screenshot(shot("m3-expenses"));
-  await settle.getByRole("button", { name: "Paid: You pay Knut 50 kr" }).click();
-  await settle.getByRole("button", { name: "Mark 50 kr as paid?" }).click();
-  await expect(headline(ida)).toHaveText("All square");
+  await settle.locator("summary").filter({ hasText: "Pay back" }).click();
+  // The whole amount is filled in; she pays 20 of it.
+  await expect(settle.getByLabel("What you have paid Knut")).toHaveValue("50");
+  await settle.getByLabel("What you have paid Knut").fill("20");
+  await settle.getByRole("button", { name: "I have paid this" }).click();
+  await expect(seen(ida, "debt-waiting")).toHaveText("Of which 20 kr is waiting for Knut to confirm.");
+  await expect(headline(ida)).toHaveText("You owe 50 kr");
+  await expect(seen(ida, "answer")).toContainText("Waiting for Knut to confirm the 20 kr you paid");
+  // More than is left (30 kr, with 20 waiting) is refused. The form is still open, now with what is left.
+  await expect(settle.getByLabel("What you have paid Knut")).toHaveValue("30");
+  await settle.getByLabel("What you have paid Knut").fill("40");
+  await settle.getByRole("button", { name: "I have paid this" }).click();
+  await expect(settle.getByTestId("form-error")).toContainText("That is more than is left to pay. Enter 30 kr or less.");
+  await ida.screenshot(shot("m3b-repayment-waiting"));
 
-  // --- Knut still has the debt on his screen. Marking it paid again records nothing. ---
+  // --- Knut is asked on Home, and confirms: now it counts ---
+  await knut.goto("/home");
+  await expect(seen(knut, "todo")).toContainText("Confirm that Ida paid you 20 kr");
+  await knut.goto("/expenses");
   await expect(headline(knut)).toHaveText("You're owed 50 kr");
-  await seen(knut, "settle").getByRole("button", { name: "Paid: Ida pays you 50 kr" }).click();
-  await knut.getByRole("button", { name: "Mark 50 kr as paid?" }).click();
+  await expect(seen(knut, "answer")).toContainText("Ida says you have been paid 20 kr. Did you get it?");
+  await knut.screenshot(shot("m3c-repayment-to-answer"));
+  await knut.getByRole("button", { name: "Yes, I got it: Ida, 20 kr" }).click();
+  await expect(headline(knut)).toHaveText("You're owed 30 kr");
+  await expect(seen(knut, "answers")).toHaveCount(0);
+
+  // --- Ida says she paid the rest, but Knut never got it: it does not count, and both see why ---
+  await ida.reload();
+  await expect(headline(ida)).toHaveText("You owe 30 kr");
+  await seen(ida, "settle").locator("summary").filter({ hasText: "Pay back" }).click();
+  await seen(ida, "settle").getByRole("button", { name: "I have paid this" }).click();
+  await expect(seen(ida, "debt-waiting")).toHaveText("Of which 30 kr is waiting for Knut to confirm.");
+  await knut.reload();
+  await knut.getByRole("button", { name: "I never got this: Ida, 30 kr" }).click();
+  await knut.getByRole("button", { name: "Say that 30 kr from Ida never arrived? It will not count." }).click();
+  await expect(seen(knut, "answer")).toContainText("You said the 30 kr from Ida never arrived");
+  await expect(headline(knut)).toHaveText("You're owed 30 kr");
+  await ida.reload();
+  await expect(seen(ida, "answer")).toContainText("Knut says your 30 kr never arrived");
+  await expect(seen(ida, "debt-waiting")).toHaveCount(0);
+  await expect(headline(ida)).toHaveText("You owe 30 kr");
+  await ida.screenshot(shot("m3d-repayment-disputed"));
+  // She takes it back. Knut cannot be made to lose the debt by her alone.
+  await ida.getByRole("button", { name: /^Take it back/ }).click();
+  await ida.getByRole("button", { name: "Take back this repayment of 30 kr? It was not counted." }).click();
+  await expect(seen(ida, "answers")).toHaveCount(0);
+  await expect(headline(ida)).toHaveText("You owe 30 kr");
+
+  // --- When the person owed records it, it counts at once ---
+  await knut.reload();
+  await seen(knut, "settle").locator("summary").filter({ hasText: "Paid back" }).click();
+  await expect(seen(knut, "settle").getByLabel("What Ida has paid you")).toHaveValue("30");
+  await seen(knut, "settle").getByRole("button", { name: "I got this" }).click();
   await expect(headline(knut)).toHaveText("All square");
   await ida.reload();
   await expect(headline(ida)).toHaveText("All square");
+
+  // --- What was between the two is still there to read, line by line ---
+  await seen(ida, "partners").getByRole("link", { name: /^What was between you\s?: Knut$/ }).click();
+  await expect(ida).toHaveURL(/\/expenses\/with\//);
+  await expect(headline(ida)).toHaveText("You are square");
+  const lines = seen(ida, "between-line");
+  await expect(lines).toHaveCount(3);
+  await expect(lines.filter({ hasText: "Shopping: Oat milk, Bread" })).toContainText("Knut paid 100 kr. Your part is 50 kr.");
+  await expect(lines.filter({ hasText: "You paid Knut back" })).toHaveCount(2);
+  await ida.screenshot(shot("m3e-between-two"));
+  await back(ida, /\/expenses$/);
+
+  // --- The history says who did what, also what was taken back ---
+  const history = seen(ida, "history");
+  await expect(history).toContainText("You recorded paying Knut back 20 kr");
+  await expect(history).toContainText("Knut confirmed getting 20 kr back from Ida");
+  await expect(history).toContainText("Knut said the 30 kr from Ida never arrived");
+  await expect(history).toContainText("You removed the repayment of 30 kr from Ida to Knut");
+  await expect(history).toContainText("Knut recorded getting 30 kr back from Ida");
 
   // --- An expense that never was on the list, split evenly ---
   const add = seen(ida, "add-expense");
@@ -247,8 +311,118 @@ test("shopping leads to expenses, and expenses to being square", async ({ browse
   // What he owes is also a line among his things to do.
   await knut.goto("/home");
   await expect(seen(knut, "todo")).toContainText("Pay Ida 149,75 kr");
+  // And Home told him about each change to money he is part of, the newest first.
+  const told = seen(knut, "notice");
+  await expect(told.first()).toHaveText(/^Ida changed Pizza on Friday, 300 kr\. Your part is now 100 kr\./);
+  await expect(told.filter({ hasText: "Ida added Pizza on Friday, 300 kr. Your part is 200 kr." })).toHaveCount(1);
+  await expect(told.filter({ hasText: "Ida says you have been paid back 20 kr. Confirm it, or say it never arrived." })).toHaveCount(1);
   await knut.goto("/expenses");
-  await expect(seen(knut, "expense").filter({ hasText: "Pizza on Friday" }).locator("summary")).toHaveCount(0);
+  const knutsPizza = seen(knut, "expense").filter({ hasText: "Pizza on Friday" });
+  await expect(knutsPizza.locator("summary")).toHaveCount(0);
+  // But he sees who entered it and who changed it, and the history says from what to what.
+  await expect(knutsPizza.getByTestId("expense-trail")).toHaveText(/^Entered by Ida · changed by Ida /);
+  const changed = seen(knut, "history-line").filter({ hasText: "Ida changed Pizza on Friday" });
+  await expect(changed).toContainText("Shared: Ida 100 kr, Knut 200 kr → Ida 200 kr, Knut 100 kr.");
+  await knut.screenshot(shot("m5-history"));
+
+  // --- Ida records that he paid; then she corrects an old expense, and the debt that comes back says why ---
+  await ida.reload();
+  await seen(ida, "settle").locator("summary").filter({ hasText: "Paid back" }).click();
+  await seen(ida, "settle").getByRole("button", { name: "I got this" }).click();
+  await expect(headline(ida)).toHaveText("All square");
+  const paper = seen(ida, "expense").filter({ hasText: "Toilet paper" });
+  await paper.locator("summary").click();
+  await paper.getByLabel("Amount", { exact: true }).fill("199,50");
+  await paper.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(headline(ida)).toHaveText("You're owed 50 kr");
+  await expect(seen(ida, "debt-reopened")).toContainText("Back after you settled: Toilet paper was changed by you on");
+  await knut.reload();
+  await expect(headline(knut)).toHaveText("You owe 50 kr");
+  await expect(seen(knut, "debt-reopened")).toContainText("Back after you settled: Toilet paper was changed by Ida on");
+  await knut.screenshot(shot("m6-debt-back"));
+});
+
+test("a long shopping trip becomes an expense that can still be corrected", async ({ browser }) => {
+  const { ida } = await twoRoommates(browser);
+  await openArea(ida, "shopping");
+  const things = ["Wholemeal bread from the bakery", "Oat milk, the barista kind", "Washing-up liquid, lemon", "Coffee beans, dark roast", "Tomatoes on the vine"];
+  for (const thing of things) {
+    await ida.getByLabel("Add to the list").fill(thing);
+    await ida.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(seen(ida, "item").filter({ hasText: thing })).toBeVisible();
+  }
+  for (const thing of things) {
+    await ida.getByRole("button", { name: `Bought: ${thing}` }).click();
+    await expect(seen(ida, "item").filter({ hasText: thing })).toHaveCount(0);
+  }
+  const bag = seen(ida, "bag");
+  await bag.getByLabel("What did you pay for these?").fill("400");
+  await bag.getByRole("button", { name: "Split the cost" }).click();
+  await expect(seen(ida, "bag")).toHaveCount(0);
+  await ida.getByRole("link", { name: "See who owes whom" }).click();
+  await expect(headline(ida)).toHaveText("You're owed 200 kr");
+
+  // The description counts what did not fit, so it stays within what the form takes.
+  const trip = seen(ida, "expense").first();
+  await expect(trip).toContainText(/Shopping: Wholemeal bread from the bakery, .* and \d more/);
+  await trip.locator("summary").click();
+  expect((await trip.getByLabel("What was it for").inputValue()).length).toBeLessThanOrEqual(80);
+  // The receipt said 420: correcting it works, in the browser.
+  await trip.getByLabel("Amount", { exact: true }).fill("420");
+  await trip.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(headline(ida)).toHaveText("You're owed 210 kr");
+  await expect(seen(ida, "history")).toContainText("Amount: 400 kr → 420 kr.");
+});
+
+test("someone who is removed keeps their name on the debt, and still sees what they owe", async ({ browser }) => {
+  const { ida, knut } = await twoRoommates(browser);
+  await ida.goto("/expenses");
+  // The screen streams in: wait for it before asking whether the form is open.
+  await expect(headline(ida)).toHaveText("All square");
+  const add = seen(ida, "add-expense");
+  if (!(await add.getByLabel("What was it for").isVisible())) await add.getByText("Add an expense").click();
+  await add.getByLabel("What was it for").fill("Electricity");
+  await add.getByLabel("Amount", { exact: true }).fill("617,28");
+  await add.getByRole("button", { name: "Add expense" }).click();
+  await expect(headline(ida)).toHaveText("You're owed 308,64 kr");
+
+  // --- Ida removes Knut ---
+  await nav(ida, "Household").click();
+  const row = ida.getByTestId("member-Knut").filter({ visible: true });
+  await row.getByRole("button", { name: "Remove Knut", exact: true }).click();
+  await row.getByRole("button", { name: "Remove Knut from Kollektivet and cancel their bookings?" }).click();
+  // His row goes when he is really out (the button alone is gone as soon as it asks).
+  await expect(row).toHaveCount(0);
+
+  // --- The debt still has his name, on Expenses and on Home ---
+  await ida.goto("/expenses");
+  await expect(headline(ida)).toHaveText("You're owed 308,64 kr");
+  await expect(seen(ida, "settle")).toContainText("Knut (moved out) owes you 308,64 kr");
+  await expect(seen(ida, "settle")).not.toContainText("Someone who moved out");
+  await ida.screenshot(shot("m7-moved-out"));
+  await ida.goto("/home");
+  await expect(seen(ida, "money")).toContainText("Knut (moved out)");
+
+  // --- Knut lands on the start screen and still sees what he owes, to read only ---
+  await knut.goto("/home");
+  await expect(knut).toHaveURL(/\/onboarding/);
+  const open = seen(knut, "left-behind");
+  await expect(open).toContainText("Still open in Kollektivet");
+  await expect(open).toContainText("You owe Ida 308,64 kr");
+  await expect(open.getByRole("button")).toHaveCount(0);
+  await knut.screenshot(shot("m8-left-behind"));
+  // The household's own screens stay closed to him.
+  await knut.goto("/expenses");
+  await expect(knut).toHaveURL(/\/onboarding/);
+
+  // --- Ida records that he paid her back half; it counts at once, and he sees what is left ---
+  await ida.goto("/expenses");
+  await seen(ida, "settle").locator("summary").filter({ hasText: "Paid back" }).click();
+  await seen(ida, "settle").getByLabel("What Knut (moved out) has paid you").fill("158,64");
+  await seen(ida, "settle").getByRole("button", { name: "I got this" }).click();
+  await expect(headline(ida)).toHaveText("You're owed 150 kr");
+  await knut.goto("/onboarding");
+  await expect(seen(knut, "left-behind")).toContainText("You owe Ida 150 kr");
 });
 
 test("a happening collects who is in, from Home and the calendar too", async ({ browser }) => {

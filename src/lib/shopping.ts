@@ -1,16 +1,17 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
-import { db, type Transaction } from "@/db";
-import { dinner, dinnerReply, dish, dishIngredient, expense, expenseShare, membership, shoppingItem } from "@/db/schema";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull } from "drizzle-orm";
+import { db } from "@/db";
+import { dinner, dinnerReply, dish, dishIngredient, shoppingItem } from "@/db/schema";
 import { resyncIngredient } from "@/lib/dinner/service";
-import { balances, settleUp, sharesFor, splitEvenly, type Split } from "@/lib/money";
-import { lockHousehold } from "@/lib/settings";
+import { insertExpense, membersAmong } from "@/lib/expenses";
+import { en, type Translate } from "@/lib/i18n";
+import { shoppingDescription, splitEvenly } from "@/lib/money";
 
-// The shopping list and what was paid for it. Callers have already established who is
+// The shopping list, and turning what was bought into an expense. Expenses themselves
+// live in src/lib/expenses.ts. Callers have already established who is
 // asking and which household they are in (see requireExtra).
 
 export const MAX_ITEMS = 200;
 export const ITEM_LENGTH = 80;
-export const MAX_EXPENSES = 5000;
 /** How long something ticked off waits to be paid up for. */
 const BAG_DAYS = 14;
 
@@ -184,58 +185,6 @@ export async function removeItem(householdId: string, userId: string, itemId: st
   });
 }
 
-/** The ids among these that are members of the household. */
-async function membersAmong(householdId: string, userIds: readonly string[]) {
-  if (userIds.length === 0) return [];
-  const rows = await db
-    .select({ userId: membership.userId })
-    .from(membership)
-    .where(and(eq(membership.householdId, householdId), inArray(membership.userId, [...userIds])))
-    .orderBy(asc(membership.joinedAt), asc(membership.userId));
-  return rows.map((row) => row.userId);
-}
-
-export type ExpenseInput = { paidBy: string; amount: number; description: string; split: Split };
-
-/** Who paid and each person's part, once everyone named is known to live here and the parts add up. */
-async function checkExpense(householdId: string, input: ExpenseInput) {
-  const named = input.split.kind === "even" ? input.split.userIds : input.split.parts.map((part) => part.userId);
-  const [payers, inOrder] = await Promise.all([membersAmong(householdId, [input.paidBy]), membersAmong(householdId, named)]);
-  if (payers.length === 0) return "nobody" as const;
-  // When an amount does not divide evenly, whoever paid takes the odd øre, not a roommate.
-  const sharers = [...inOrder].sort((a, b) => Number(b === payers[0]) - Number(a === payers[0]));
-  // Only people who live here share a cost, in the order they joined, so the odd unit lands the same way each time.
-  const split: Split =
-    input.split.kind === "even"
-      ? { kind: "even", userIds: sharers }
-      : { kind: "amounts", parts: input.split.parts.filter((part) => sharers.includes(part.userId)) };
-  if (input.split.kind === "amounts" && split.kind === "amounts" && split.parts.length !== input.split.parts.length) return "nobody" as const;
-  const shares = sharesFor(input.amount, split);
-  if (shares === "empty") return "nobody" as const;
-  if (shares === "mismatch") return "mismatch" as const;
-  return { payer: payers[0], shares };
-}
-
-/**
- * Record that someone paid for something, shared between some of the household.
- * Returns "nobody" when the people named do not live there, "mismatch" when the parts
- * do not add up to the amount.
- */
-export async function addExpense(householdId: string, createdBy: string, input: ExpenseInput): Promise<"ok" | "nobody" | "mismatch" | "full"> {
-  const checked = await checkExpense(householdId, input);
-  if (typeof checked === "string") return checked;
-  const [existing] = await db.select({ expenses: count() }).from(expense).where(eq(expense.householdId, householdId));
-  if (existing.expenses >= MAX_EXPENSES) return "full";
-  await db.transaction(async (tx) => {
-    const [created] = await tx
-      .insert(expense)
-      .values({ householdId, paidBy: checked.payer, createdBy, amount: input.amount, description: input.description })
-      .returning({ id: expense.id });
-    await tx.insert(expenseShare).values(checked.shares.map((share) => ({ expenseId: created.id, ...share })));
-  });
-  return "ok";
-}
-
 /**
  * "This is what I paid for what I bought": turn the items this person has ticked off
  * into one expense. The items then leave the list for good.
@@ -246,8 +195,9 @@ export async function payForBought(
   amount: number,
   sharedBy: readonly string[],
   now: Date,
+  t: Translate = en,
 ): Promise<"ok" | "nothing" | "nobody"> {
-  const sharers = await membersAmong(householdId, sharedBy);
+  const sharers = await membersAmong(householdId, [...new Set(sharedBy)]);
   if (sharers.length === 0) return "nobody";
   // The same things the screen shows as "You got": nothing older is swept along.
   const since = new Date(now.getTime() - BAG_DAYS * 86_400_000);
@@ -269,90 +219,13 @@ export async function payForBought(
       .for("update");
     if (items.length === 0) return "nothing";
 
-    const names = items.map((item) => item.name).join(", ");
-    const description = `Shopping: ${names.length > 140 ? `${names.slice(0, 137)}…` : names}`;
-    const [created] = await tx
-      .insert(expense)
-      .values({ householdId, paidBy: userId, createdBy: userId, amount, description })
-      .returning({ id: expense.id });
-    await tx.insert(expenseShare).values(splitEvenly(amount, sharers).map((share) => ({ expenseId: created.id, ...share })));
+    // Short enough for the expense form, so what was paid can be corrected afterwards.
+    const description = shoppingDescription(items.map((item) => item.name), t);
+    const expenseId = await insertExpense(tx, { householdId, paidBy: userId, createdBy: userId, amount, description }, splitEvenly(amount, sharers));
     await tx
       .update(shoppingItem)
-      .set({ expenseId: created.id })
+      .set({ expenseId })
       .where(inArray(shoppingItem.id, items.map((item) => item.id)));
-    return "ok";
-  });
-}
-
-/**
- * One person paying another back. Stored as an expense whose only share is the receiver's.
- *
- * It applies to what was on screen: the payment is only recorded while the books still
- * say that much is owed between those two. So two people pressing "Paid" on the same
- * line record it once, and a debt with someone who has moved out can still be closed.
- */
-export async function addSettlement(householdId: string, actorId: string, from: string, to: string, amount: number): Promise<"ok" | "settled"> {
-  return db.transaction(async (tx) => {
-    await lockHousehold(tx, householdId);
-    const owed = settleUp(balances(await readExpenses(tx, householdId)));
-    if (!owed.some((transfer) => transfer.from === from && transfer.to === to && transfer.amount >= amount)) return "settled";
-    const [created] = await tx
-      .insert(expense)
-      .values({ householdId, paidBy: from, createdBy: actorId, amount, description: "Paid back", isSettlement: true })
-      .returning({ id: expense.id });
-    await tx.insert(expenseShare).values({ expenseId: created.id, userId: to, amount });
-    return "ok";
-  });
-}
-
-/** Every expense of the household with its shares, newest first. */
-export async function listExpenses(householdId: string) {
-  return readExpenses(db, householdId);
-}
-
-async function readExpenses(executor: typeof db | Transaction, householdId: string) {
-  const rows = await executor.select().from(expense).where(eq(expense.householdId, householdId)).orderBy(desc(expense.createdAt));
-  if (rows.length === 0) return [];
-  const shares = await executor
-    .select()
-    .from(expenseShare)
-    .where(inArray(expenseShare.expenseId, rows.map((row) => row.id)));
-  return rows.map((row) => ({
-    ...row,
-    shares: shares.filter((share) => share.expenseId === row.id).map(({ userId, amount }) => ({ userId, amount })),
-  }));
-}
-
-/** This expense, if this person may change it: whoever paid, whoever entered it, or an admin. */
-const changeable = (householdId: string, userId: string, expenseId: string, isAdmin: boolean) => {
-  const found = and(eq(expense.id, expenseId), eq(expense.householdId, householdId));
-  return isAdmin ? found : and(found, or(eq(expense.paidBy, userId), eq(expense.createdBy, userId)));
-};
-
-/** Take an expense back. Its shopping items return to "bought". */
-export async function removeExpense(householdId: string, userId: string, expenseId: string, isAdmin: boolean) {
-  await db.delete(expense).where(changeable(householdId, userId, expenseId, isAdmin));
-}
-
-/** Correct an expense: what it was for, the amount, who paid and how it is shared. Not for repayments. */
-export async function updateExpense(
-  householdId: string,
-  userId: string,
-  expenseId: string,
-  isAdmin: boolean,
-  input: ExpenseInput,
-): Promise<"ok" | "nobody" | "mismatch" | "gone"> {
-  const checked = await checkExpense(householdId, input);
-  if (typeof checked === "string") return checked;
-  return db.transaction(async (tx) => {
-    const [changed] = await tx
-      .update(expense)
-      .set({ paidBy: checked.payer, amount: input.amount, description: input.description })
-      .where(and(changeable(householdId, userId, expenseId, isAdmin), eq(expense.isSettlement, false)))
-      .returning({ id: expense.id });
-    if (!changed) return "gone";
-    await tx.delete(expenseShare).where(eq(expenseShare.expenseId, expenseId));
-    await tx.insert(expenseShare).values(checked.shares.map((share) => ({ expenseId, ...share })));
     return "ok";
   });
 }
