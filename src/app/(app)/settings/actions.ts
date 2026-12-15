@@ -135,12 +135,12 @@ export async function setTimeZoneAction(_previous: SettingsState, form: FormData
 }
 
 export async function setRoleAction(userId: string, role: "admin" | "member"): Promise<SettingsState> {
-  const { household, membership } = await requireHousehold();
+  const { user, household, membership } = await requireHousehold();
   if (membership.role !== "admin") return { error: adminsOnly };
   const target = memberIdSchema.safeParse(userId);
   const wanted = roleSchema.safeParse(role);
   if (!target.success || !wanted.success) return { error: notHere };
-  const result = await setMemberRole(household.id, target.data, wanted.data);
+  const result = await setMemberRole(household.id, target.data, wanted.data, user.id);
   if (!result.ok) {
     return { error: result.reason === "last-admin" ? "A household needs at least one admin. Make someone else admin first." : notHere };
   }
