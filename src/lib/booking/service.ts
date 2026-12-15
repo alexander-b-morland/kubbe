@@ -1,19 +1,23 @@
 import { and, asc, eq, gt, gte, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { booking, membership, resource, user, type Resource } from "@/db/schema";
+import { booking, household, membership, resource, user, type Resource } from "@/db/schema";
 import { addDays, dayInZone, instantInZone } from "@/lib/time";
-import { canCancel, refusalFor, type Refusal } from "./rules";
+import { canCancel, refusalFor, withKindRule, type Refusal } from "./rules";
 
 type PgError = { code?: string; cause?: unknown };
 
-// Postgres reports a broken exclusion constraint with this code. Drizzle wraps
-// driver errors, so look down the chain of causes.
+// Postgres reports a broken exclusion constraint with 23P01. Two people pressing Book on
+// the same slot in the same instant can also end as 40P01: each insert waits for the
+// other while checking that constraint, and Postgres stops one of them. The other goes
+// through, so the answer is the same: taken. Nothing else here waits in a circle (the
+// household lock is taken first, with nothing held). Drizzle wraps driver errors, so
+// look down the chain of causes.
 function isOverlap(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current = error as PgError | undefined;
   while (current && !seen.has(current)) {
     seen.add(current);
-    if (current.code === "23P01") return true;
+    if (current.code === "23P01" || current.code === "40P01") return true;
     current = current.cause as PgError | undefined;
   }
   return false;
@@ -91,7 +95,7 @@ export async function listOwnElsewhere(
   input: { householdId: string; userId: string; kind: Resource["kind"]; exceptResourceId: string; from: Date; to: Date },
 ) {
   return executor
-    .select({ startsAt: booking.startsAt, endsAt: booking.endsAt })
+    .select({ startsAt: booking.startsAt, endsAt: booking.endsAt, name: resource.name })
     .from(booking)
     .innerJoin(resource, eq(booking.resourceId, resource.id))
     .where(
@@ -99,6 +103,9 @@ export async function listOwnElsewhere(
         eq(booking.householdId, input.householdId),
         eq(booking.userId, input.userId),
         eq(resource.kind, input.kind),
+        // A switched-off shower's bookings are cancelled with it; one left from before that
+        // was so must not use up a ration nobody can see.
+        eq(resource.enabled, true),
         ne(booking.resourceId, input.exceptResourceId),
         gte(booking.startsAt, input.from),
         lt(booking.startsAt, input.to),
@@ -151,17 +158,33 @@ export type BookResult = { ok: true } | { ok: false; reason: Refusal | "not-foun
 export async function bookSlot(input: {
   userId: string;
   householdId: string;
-  timeZone: string;
+  /** Unused: the zone is read again under the lock, in case an admin just changed it. */
+  timeZone?: string;
   /** Must have been loaded for this household, for example with findResource. */
   resource: Resource;
   startsAt: Date;
   now?: Date;
 }): Promise<BookResult> {
-  const { userId, householdId, timeZone, resource: found, startsAt, now = new Date() } = input;
-  const resourceId = found.id;
-  if (found.householdId !== householdId || !found.enabled) return { ok: false, reason: "not-found" };
+  const { userId, householdId, resource: asked, startsAt, now = new Date() } = input;
+  const resourceId = asked.id;
+  if (asked.householdId !== householdId) return { ok: false, reason: "not-found" };
   try {
     return await db.transaction(async (tx): Promise<BookResult> => {
+      // Rule and time zone changes lock the household. Sharing that lock means a booking
+      // is checked against the rules as they are now, not as they were when the screen
+      // was drawn, and none slips in while an admin's change is cancelling the misfits.
+      const [home] = await tx.select({ timeZone: household.timeZone }).from(household).where(eq(household.id, householdId)).for("share");
+      if (!home) return { ok: false, reason: "not-found" };
+      const timeZone = home.timeZone;
+      const sameKind = await tx
+        .select()
+        .from(resource)
+        .where(and(eq(resource.householdId, householdId), eq(resource.kind, asked.kind)));
+      const current = sameKind.find((candidate) => candidate.id === resourceId);
+      if (!current || !current.enabled) return { ok: false, reason: "not-found" };
+      // The daily cap and "two in a row" are one rule for the kind, whichever one is pressed.
+      const found = withKindRule(current, sameKind);
+
       // One attempt at a time per person and kind of thing, so two quick taps, even on
       // two different showers, cannot both slip under the daily limit.
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${userId}:${householdId}:${found.kind}`}, 0))`);

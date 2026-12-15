@@ -6,9 +6,9 @@ import { SlotList, type SlotRow } from "@/components/booking/slot-list";
 import type { Room } from "@/components/illustrations/room-art";
 import type { Resource } from "@/db/schema";
 import { bookResource, cancelResourceBooking } from "@/lib/booking/actions";
-import { refusalFor, slotsForDay } from "@/lib/booking/rules";
-import { listDayBookings, listOwnElsewhereOn } from "@/lib/booking/service";
-import { clockLabel, describeNow, describeSlotLength } from "@/lib/booking/status";
+import { neighbourOf, refusalFor, slotsForDay, withKindRule } from "@/lib/booking/rules";
+import { listDayBookings, listOwnElsewhereOn, listResources } from "@/lib/booking/service";
+import { clockLabel, describeGap, describeNow, describeSlotLength } from "@/lib/booking/status";
 import { addDays, clockTime, dayInZone, describeDay, isDay } from "@/lib/time";
 import { getT } from "@/lib/i18n/server";
 
@@ -45,19 +45,22 @@ const focusRing = "outline-none focus-visible:ring-4 focus-visible:ring-fjord";
 /** The whole booking screen for one resource: header, day picker and slots. */
 export async function BookingScreen(props: Props) {
   const t = await getT();
-  const { basePath, query = {}, room, label, theme, resource, household, userId } = props;
+  const { basePath, query = {}, room, label, theme, household, userId } = props;
   const timeZone = household.timeZone;
   const now = new Date();
   const today = dayInZone(now, timeZone);
-  const lastDay = addDays(today, resource.bookAheadDays);
+  const lastDay = addDays(today, props.resource.bookAheadDays);
   const requested = props.requestedDay;
   const day = isDay(requested) && requested >= today && requested <= lastDay ? requested : today;
   const isToday = day === today;
 
-  const [bookings, ownElsewhere] = await Promise.all([
-    listDayBookings(resource.id, household.id, day, timeZone),
-    listOwnElsewhereOn(household.id, userId, resource, day, timeZone),
+  const [bookings, ownElsewhere, all] = await Promise.all([
+    listDayBookings(props.resource.id, household.id, day, timeZone),
+    listOwnElsewhereOn(household.id, userId, props.resource, day, timeZone),
+    listResources(household.id),
   ]);
+  // The daily cap and "two in a row" are one rule for the kind, whichever one is shown.
+  const resource = withKindRule(props.resource, all);
   const upcoming = slotsForDay(day, resource, timeZone).filter((slot) => slot.endsAt > now);
 
   const rows: SlotRow[] = upcoming.map((slot) => {
@@ -72,7 +75,10 @@ export async function BookingScreen(props: Props) {
     if (booked) return { key, time, state: "taken", name: booked.name, colour: booked.colour, underWay };
 
     const refusal = refusalFor({ slot, rules: resource, timeZone, now, dayBookings: bookings, userId, ownElsewhere });
-    if (refusal === "back-to-back") return { key, time, state: "blocked", reason: t("Leave a gap next to your slot") };
+    if (refusal === "back-to-back") {
+      const neighbour = neighbourOf({ slot, dayBookings: bookings, userId, ownElsewhere });
+      return { key, time, state: "blocked", reason: neighbour ? describeGap(neighbour, timeZone, t) : t("Leave a gap next to your slot") };
+    }
     if (refusal === "own-overlap") return { key, time, state: "blocked", reason: resource.kind === "shower" ? t("You have another shower then") : resource.kind === "washer" ? t("You have another wash then") : t("You have another dryer slot then") };
     if (refusal === "daily-limit") {
       // Said once above the list, not on every row.

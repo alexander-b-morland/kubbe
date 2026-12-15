@@ -6,7 +6,7 @@ import { QuickBook } from "@/components/booking/quick-book";
 import { Switcher, switcherItems } from "@/components/booking/switcher";
 import type { Resource } from "@/db/schema";
 import { bookResource } from "@/lib/booking/actions";
-import { refusalFor, slotsForDay } from "@/lib/booking/rules";
+import { refusalFor, slotsForDay, withKindRule } from "@/lib/booking/rules";
 import { listDayBookings, listEnabled } from "@/lib/booking/service";
 import { requireExtra } from "@/lib/extras-guard";
 import { clockTime } from "@/lib/time";
@@ -126,7 +126,7 @@ async function DryerSuggestion(props: {
       const slot = slotsForDay(day, dryer, timeZone).find(
         (candidate) =>
           candidate.startsAt >= wash.endsAt &&
-          refusalFor({ slot: candidate, rules: dryer, timeZone, now, dayBookings: drying[index], userId }) === null,
+          refusalFor({ slot: candidate, rules: withKindRule(dryer, dryers), timeZone, now, dayBookings: drying[index], userId }) === null,
       );
       if (!slot) continue;
       const start = clockTime(slot.startsAt, timeZone);

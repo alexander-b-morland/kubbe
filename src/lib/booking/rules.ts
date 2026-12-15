@@ -63,6 +63,48 @@ type Check = {
   ownElsewhere?: Slot[];
 };
 
+/** The part of the rules that is about a person, not about one shower: one per kind. */
+export type KindRule = Pick<ResourceRules, "maxPerDay" | "allowBackToBack">;
+
+type RuleHolder = KindRule & { id: string; kind: string; createdAt: Date };
+
+/**
+ * The daily cap and "two in a row" for a kind (all showers; all washers; all dryers).
+ * There is one rule per kind, and the first one created of that kind holds it. The
+ * settings write it to every one of the kind, but reading it from one place is what
+ * makes it the same whichever shower is pressed.
+ */
+export function kindRule(all: readonly RuleHolder[], kind: string): KindRule | null {
+  const holder = all
+    .filter((candidate) => candidate.kind === kind)
+    .sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || x.id.localeCompare(y.id))[0];
+  return holder ? { maxPerDay: holder.maxPerDay, allowBackToBack: holder.allowBackToBack } : null;
+}
+
+/** A resource with its kind's rule in place of whatever its own row says. */
+export function withKindRule<T extends RuleHolder>(found: T, all: readonly RuleHolder[]): T {
+  return { ...found, ...(kindRule(all, found.kind) ?? {}) };
+}
+
+/**
+ * The slot of this person's that the wanted slot would sit straight before or after,
+ * and where it is when it is on another shower or machine. Null when there is a gap.
+ */
+export function neighbourOf(input: {
+  slot: Slot;
+  dayBookings: readonly { userId: string; startsAt: Date; endsAt: Date }[];
+  userId: string;
+  ownElsewhere?: readonly (Slot & { name?: string })[];
+}): { startsAt: Date; elsewhere?: string } | null {
+  const { slot, dayBookings, userId, ownElsewhere = [] } = input;
+  const touches = (other: Slot) =>
+    other.endsAt.getTime() === slot.startsAt.getTime() || other.startsAt.getTime() === slot.endsAt.getTime();
+  const here = dayBookings.find((booking) => booking.userId === userId && touches(booking));
+  if (here) return { startsAt: here.startsAt };
+  const there = ownElsewhere.find(touches);
+  return there ? { startsAt: there.startsAt, elsewhere: there.name } : null;
+}
+
 /** Why this person cannot book this slot, or null when they can. */
 export function refusalFor({ slot, rules, timeZone, now, dayBookings, userId, ownElsewhere = [] }: Check): Refusal | null {
   const day = dayInZone(slot.startsAt, timeZone);
