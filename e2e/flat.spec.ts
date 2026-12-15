@@ -254,7 +254,7 @@ test("shopping leads to expenses, and expenses to being square", async ({ browse
   await expect(headline(ida)).toHaveText("All square");
 
   // --- What was between the two is still there to read, line by line ---
-  await seen(ida, "partners").getByRole("link", { name: "What was between you: Knut" }).click();
+  await seen(ida, "partners").getByRole("link", { name: /^What was between you\s?: Knut$/ }).click();
   await expect(ida).toHaveURL(/\/expenses\/with\//);
   await expect(headline(ida)).toHaveText("You are square");
   const lines = seen(ida, "between-line");
@@ -311,6 +311,11 @@ test("shopping leads to expenses, and expenses to being square", async ({ browse
   // What he owes is also a line among his things to do.
   await knut.goto("/home");
   await expect(seen(knut, "todo")).toContainText("Pay Ida 149,75 kr");
+  // And Home told him about each change to money he is part of, the newest first.
+  const told = seen(knut, "notice");
+  await expect(told.first()).toHaveText(/^Ida changed Pizza on Friday, 300 kr\. Your part is now 100 kr\./);
+  await expect(told.filter({ hasText: "Ida added Pizza on Friday, 300 kr. Your part is 200 kr." })).toHaveCount(1);
+  await expect(told.filter({ hasText: "Ida says you have been paid back 20 kr. Confirm it, or say it never arrived." })).toHaveCount(1);
   await knut.goto("/expenses");
   const knutsPizza = seen(knut, "expense").filter({ hasText: "Pizza on Friday" });
   await expect(knutsPizza.locator("summary")).toHaveCount(0);
@@ -372,6 +377,8 @@ test("a long shopping trip becomes an expense that can still be corrected", asyn
 test("someone who is removed keeps their name on the debt, and still sees what they owe", async ({ browser }) => {
   const { ida, knut } = await twoRoommates(browser);
   await ida.goto("/expenses");
+  // The screen streams in: wait for it before asking whether the form is open.
+  await expect(headline(ida)).toHaveText("All square");
   const add = seen(ida, "add-expense");
   if (!(await add.getByLabel("What was it for").isVisible())) await add.getByText("Add an expense").click();
   await add.getByLabel("What was it for").fill("Electricity");
@@ -384,7 +391,8 @@ test("someone who is removed keeps their name on the debt, and still sees what t
   const row = ida.getByTestId("member-Knut").filter({ visible: true });
   await row.getByRole("button", { name: "Remove Knut", exact: true }).click();
   await row.getByRole("button", { name: "Remove Knut from Kollektivet and cancel their bookings?" }).click();
-  await expect(ida.getByRole("button", { name: "Remove Knut", exact: true })).toHaveCount(0);
+  // His row goes when he is really out (the button alone is gone as soon as it asks).
+  await expect(row).toHaveCount(0);
 
   // --- The debt still has his name, on Expenses and on Home ---
   await ida.goto("/expenses");

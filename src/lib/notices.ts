@@ -2,6 +2,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { notice } from "@/db/schema";
 import { en, type Translate } from "@/lib/i18n";
+import { formatAmount } from "@/lib/money";
 
 // Notices: something that happened to one person while they were not looking, said as
 // one sentence on Home ("Kari made you an admin.") until they have seen it.
@@ -10,7 +11,18 @@ import { en, type Translate } from "@/lib/i18n";
 // so the notice exists exactly when the change does. A new kind of notice is a name in
 // NOTICE_KINDS and a sentence in describeNotice; nothing else needs to know about it.
 
-export const NOTICE_KINDS = ["made-admin", "made-member"] as const;
+export const NOTICE_KINDS = [
+  "made-admin",
+  "made-member",
+  // Money: written by recordMoneyEvent for everyone a change touches.
+  "expense-added",
+  "expense-changed",
+  "expense-removed",
+  "repayment-recorded",
+  "repayment-confirmed",
+  "repayment-disputed",
+  "repayment-removed",
+] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
 /** The values a notice's sentence needs. Strings and numbers only: they are kept as they were. */
@@ -84,12 +96,41 @@ export async function forgetNotices(tx: Transaction, householdId: string, userId
  * so a notice written by newer code is left out rather than shown wrongly.
  */
 export function describeNotice(
-  found: { kind: string; actorId: string | null; data: NoticeData },
+  found: { kind: string; actorId: string | null; data: NoticeData; userId?: string },
   nameOf: (userId: string) => string,
   t: Translate = en,
 ): string | null {
   const actor = found.actorId ? nameOf(found.actorId) : t("Someone who moved out");
+  // Money notices carry amounts in øre, the currency as it was, and people as ids.
+  const data = found.data ?? {};
+  const money = (key: string) => formatAmount(Number(data[key] ?? 0), String(data.currency ?? "kr"));
+  const what = String(data.what ?? "");
+  const from = String(data.from ?? "");
+  const to = String(data.to ?? "");
   switch (found.kind as NoticeKind) {
+    case "expense-added":
+      if (data.paidBy === found.userId) return t`${actor} added ${what}, ${money("amount")}, as paid by you.`;
+      return t`${actor} added ${what}, ${money("amount")}. Your part is ${money("part")}.`;
+    case "expense-changed":
+      if (Number(data.part ?? 0) > 0) return t`${actor} changed ${what}, ${money("amount")}. Your part is now ${money("part")}.`;
+      return t`${actor} changed ${what}, ${money("amount")}. See what it does to what you owe.`;
+    case "expense-removed":
+      return t`${actor} removed ${what}, ${money("amount")}. It no longer counts.`;
+    case "repayment-recorded":
+      if (found.userId === from) {
+        // Recorded by the person owed, it counts already. By an admin, it waits for the person owed.
+        if (found.actorId === to) return t`${actor} recorded getting ${money("amount")} back from you.`;
+        return t`${actor} recorded that you paid ${nameOf(to)} back ${money("amount")}. It counts once it is confirmed.`;
+      }
+      if (found.actorId === from) return t`${actor} says you have been paid back ${money("amount")}. Confirm it, or say it never arrived.`;
+      return t`${actor} recorded that ${nameOf(from)} paid you back ${money("amount")}. Confirm it, or say it never arrived.`;
+    case "repayment-confirmed":
+      return t`${actor} confirmed getting ${money("amount")} back from you.`;
+    case "repayment-disputed":
+      return t`${actor} says your ${money("amount")} never arrived. It does not count, so you still owe it.`;
+    case "repayment-removed":
+      if (found.userId === from) return t`${actor} removed your repayment of ${money("amount")} to ${nameOf(to)}.`;
+      return t`${actor} removed the repayment of ${money("amount")} from ${nameOf(from)} to you.`;
     case "made-admin":
       return t`${actor} made you an admin. You can now change the rules and who lives here.`;
     case "made-member":

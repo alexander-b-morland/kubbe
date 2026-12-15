@@ -1038,4 +1038,18 @@ export const nb: Record<string, string> = {
   "Shopping: {0}": "Handel: {0}",
   "Shopping: {0} and 1 more": "Handel: {0} og 1 til",
   "Shopping: {0} and {1} more": "Handel: {0} og {1} til",
+  // Money notices on Home.
+  "{0} added {1}, {2}, as paid by you.": "{0} la til {1}, {2}, som betalt av deg.",
+  "{0} added {1}, {2}. Your part is {3}.": "{0} la til {1}, {2}. Din del er {3}.",
+  "{0} changed {1}, {2}. Your part is now {3}.": "{0} endret {1}, {2}. Din del er nå {3}.",
+  "{0} changed {1}, {2}. See what it does to what you owe.": "{0} endret {1}, {2}. Se hva det gjør med det du skylder.",
+  "{0} removed {1}, {2}. It no longer counts.": "{0} fjernet {1}, {2}. Den teller ikke lenger.",
+  "{0} recorded getting {1} back from you.": "{0} førte å ha fått {1} tilbake fra deg.",
+  "{0} recorded that you paid {1} back {2}. It counts once it is confirmed.": "{0} førte at du betalte {2} tilbake til {1}. Det teller når det er bekreftet.",
+  "{0} says you have been paid back {1}. Confirm it, or say it never arrived.": "{0} sier at du har fått tilbake {1}. Bekreft det, eller si at det aldri kom.",
+  "{0} recorded that {1} paid you back {2}. Confirm it, or say it never arrived.": "{0} førte at {1} betalte deg tilbake {2}. Bekreft det, eller si at det aldri kom.",
+  "{0} confirmed getting {1} back from you.": "{0} bekreftet å ha fått {1} tilbake fra deg.",
+  "{0} says your {1} never arrived. It does not count, so you still owe it.": "{0} sier at dine {1} aldri kom. Det teller ikke, så du skylder det fortsatt.",
+  "{0} removed your repayment of {1} to {2}.": "{0} fjernet tilbakebetalingen din på {1} til {2}.",
+  "{0} removed the repayment of {1} from {2} to you.": "{0} fjernet tilbakebetalingen på {1} fra {2} til deg.",
 };

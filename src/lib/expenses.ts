@@ -12,6 +12,7 @@ import {
   type RepaymentState,
   type Split,
 } from "@/lib/money";
+import { tell, type NoticeKind } from "@/lib/notices";
 import { lockHousehold } from "@/lib/settings";
 
 // Expenses, repayments and their history. Callers have already established who is
@@ -31,8 +32,8 @@ export type MoneyEventKind = "added" | "changed" | "removed" | "repaid" | "confi
 
 /**
  * Keep what happened: who did what to which expense or repayment, as it was before and
- * after. Returns the people it affects (everyone who paid or shares it, before or
- * after, except whoever did it). All writes to the money end here.
+ * after, and tell the people it affects (everyone who paid or shares it, before or
+ * after, except whoever did it) with a notice on Home. All writes to the money end here.
  */
 export async function recordMoneyEvent(
   tx: Transaction,
@@ -40,7 +41,40 @@ export async function recordMoneyEvent(
 ): Promise<{ affected: string[] }> {
   const affected = affectedBy(event.before, event.after, event.actorId);
   await tx.insert(expenseEvent).values({ ...event, affected });
+
+  // Only people who live here read Home. Someone who moved out sees what is left on the start screen.
+  const readers = await membersAmong(event.householdId, affected, tx);
+  const now = event.after ?? event.before;
+  if (readers.length === 0 || !now) return { affected };
+  const [place] = await tx.select({ currency: household.currency }).from(household).where(eq(household.id, event.householdId));
+  const kind = noticeKindOf(event.kind, now.isSettlement);
+  for (const reader of readers) {
+    await tell(tx, {
+      householdId: event.householdId,
+      to: reader,
+      actorId: event.actorId,
+      kind,
+      href: "/expenses",
+      data: now.isSettlement
+        ? { amount: now.amount, currency: place?.currency ?? "kr", from: now.paidBy, to: now.shares[0]?.userId ?? "" }
+        : {
+            what: now.description,
+            amount: now.amount,
+            currency: place?.currency ?? "kr",
+            paidBy: now.paidBy,
+            part: now.shares.find((share) => share.userId === reader)?.amount ?? 0,
+          },
+    });
+  }
   return { affected };
+}
+
+function noticeKindOf(kind: MoneyEventKind, isRepayment: boolean): NoticeKind {
+  if (kind === "repaid") return "repayment-recorded";
+  if (kind === "confirmed") return "repayment-confirmed";
+  if (kind === "disputed") return "repayment-disputed";
+  if (kind === "removed") return isRepayment ? "repayment-removed" : "expense-removed";
+  return kind === "added" ? "expense-added" : "expense-changed";
 }
 
 type Row = typeof expense.$inferSelect & { shares: { userId: string; amount: number }[] };
