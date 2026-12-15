@@ -71,6 +71,16 @@ async function openShowerRules(page: Page, name = "Shower") {
   await expect(form.getByLabel("Slot length")).toBeVisible();
   return form;
 }
+// A screen that has just loaded is on the page before its buttons work. A pick made in
+// that moment changes the list and nothing else, so wait until the page listens.
+const listening = (field: ReturnType<Page["locator"]>) =>
+  field.evaluate(
+    (element) =>
+      new Promise<void>((done) => {
+        const look = () => (Object.keys(element).some((key) => key.startsWith("__reactProps")) ? done() : setTimeout(look, 50));
+        look();
+      }),
+  );
 const save = (form: ReturnType<Page["locator"]>) => form.getByRole("button", { name: "Save", exact: true }).click();
 
 // A network blip during clean-up must not leave test accounts behind, so it is retried.
@@ -242,6 +252,7 @@ test("changing the time zone keeps the times on screen", async ({ browser }) => 
   await ida.goto("/settings");
   const details = ida.getByRole("region", { name: "Name and time zone" });
   const zone = details.getByLabel("Time zone");
+  await listening(zone);
   const home = await zone.inputValue();
   // Nearly five hours from Oslo, and not on a whole hour: the bookings would land off every grid.
   // The list is the server's own, and it may spell it the old way, "Katmandu".
@@ -277,6 +288,7 @@ test("changing the time zone keeps the times on screen", async ({ browser }) => 
 
   // --- And back again ---
   await ida.goto("/settings");
+  await listening(zone);
   await zone.selectOption(home);
   await details.getByRole("button", { name: `Change to ${home.replace("_", " ")}` }).click();
   await expect(zone).toHaveValue(home);
@@ -291,6 +303,7 @@ test("a forged number gets a sentence, not the validator's own words", async ({ 
   const rule = seen(ida, "rule-shower");
   const cap = rule.getByLabel("Slots per person a day");
   await expect(cap).toHaveValue("2");
+  await listening(cap);
   // What a number box would never send: text, and half a slot.
   for (const forged of ["abc", "1.5"]) {
     await cap.evaluate((input: HTMLInputElement, value) => {
