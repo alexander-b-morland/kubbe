@@ -6,14 +6,18 @@ import { canCancel, refusalFor, withKindRule, type Refusal } from "./rules";
 
 type PgError = { code?: string; cause?: unknown };
 
-// Postgres reports a broken exclusion constraint with this code. Drizzle wraps
-// driver errors, so look down the chain of causes.
+// Postgres reports a broken exclusion constraint with 23P01. Two people pressing Book on
+// the same slot in the same instant can also end as 40P01: each insert waits for the
+// other while checking that constraint, and Postgres stops one of them. The other goes
+// through, so the answer is the same: taken. Nothing else here waits in a circle (the
+// household lock is taken first, with nothing held). Drizzle wraps driver errors, so
+// look down the chain of causes.
 function isOverlap(error: unknown): boolean {
   const seen = new Set<unknown>();
   let current = error as PgError | undefined;
   while (current && !seen.has(current)) {
     seen.add(current);
-    if (current.code === "23P01") return true;
+    if (current.code === "23P01" || current.code === "40P01") return true;
     current = current.cause as PgError | undefined;
   }
   return false;

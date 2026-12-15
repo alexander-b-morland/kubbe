@@ -24,7 +24,8 @@ export default async function HouseholdPage() {
   const admin = membership.role === "admin";
   const alone = members.length === 1;
   // The zones this server knows, plus the household's own in case it is not among them.
-  const zones = [...new Set([household.timeZone, ...Intl.supportedValuesOf("timeZone")])].sort();
+  // "UTC" is a zone a device can report, but the list of supported zones leaves it out.
+  const zones = [...new Set([household.timeZone, "UTC", ...Intl.supportedValuesOf("timeZone")])].sort();
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-col lg:max-w-3xl lg:pt-6">
