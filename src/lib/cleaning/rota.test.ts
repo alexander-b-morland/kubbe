@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assigneeFor, describeDue, describeInterval, periodDays, periodOn, startDayFor } from "./rota";
+import { assigneeFor, describeDue, describeInterval, periodDays, periodOn, startDayFor, turnRefusal } from "./rota";
 
 const weekly = { id: "bathroom", startDay: "2026-11-16", intervalDays: 7 }; // a Monday
 const people = ["ida", "knut", "per"];
@@ -75,5 +75,47 @@ describe("wording", () => {
     expect(describeDue("2026-11-22", "2026-11-22")).toBe("Due today");
     expect(describeDue("2026-11-21", "2026-11-22")).toBe("1 day left");
     expect(describeDue("2026-11-16", "2026-11-22")).toBe("6 days left");
+  });
+});
+
+describe("turnRefusal", () => {
+  const turn = { started: true, holderId: "kari", doneBy: null as string | null, userId: "kari", isAdmin: false };
+
+  it("lets only whoever holds the turn mark it done", () => {
+    expect(turnRefusal({ ...turn, action: "done" })).toBeNull();
+    expect(turnRefusal({ ...turn, action: "done", userId: "ola" })).toBe("not-yours");
+    // Being an admin does not make someone else's turn yours to tick.
+    expect(turnRefusal({ ...turn, action: "done", userId: "ola", isAdmin: true })).toBe("not-yours");
+  });
+
+  it("makes whoever took the turn over the one who may mark it done", () => {
+    expect(turnRefusal({ ...turn, action: "take", userId: "ola" })).toBeNull();
+    expect(turnRefusal({ ...turn, holderId: "ola", action: "done", userId: "ola" })).toBeNull();
+    expect(turnRefusal({ ...turn, holderId: "ola", action: "done", userId: "kari" })).toBe("not-yours");
+  });
+
+  it("lets whoever did it, whoever holds the turn, and an admin undo a done", () => {
+    const done = { ...turn, action: "undo" as const, holderId: "kari", doneBy: "ola" };
+    expect(turnRefusal({ ...done, userId: "ola" })).toBeNull();
+    expect(turnRefusal({ ...done, userId: "kari" })).toBeNull();
+    expect(turnRefusal({ ...done, userId: "nora", isAdmin: true })).toBeNull();
+    expect(turnRefusal({ ...done, userId: "nora" })).toBe("not-allowed");
+  });
+
+  it("refuses everything on a rota that has not started, admin or not", () => {
+    for (const action of ["done", "undo", "take", "give-back"] as const) {
+      expect(turnRefusal({ ...turn, started: false, action })).toBe("not-started");
+      expect(turnRefusal({ ...turn, started: false, action, userId: "ola", isAdmin: true })).toBe("not-started");
+    }
+  });
+
+  it("leaves a turn that is done with whoever has it", () => {
+    expect(turnRefusal({ ...turn, doneBy: "kari", action: "take", userId: "ola" })).toBe("already-done");
+    expect(turnRefusal({ ...turn, doneBy: "kari", action: "give-back" })).toBe("already-done");
+  });
+
+  it("does nothing, without complaint, when done is pressed twice or there is nothing to undo", () => {
+    expect(turnRefusal({ ...turn, doneBy: "kari", action: "done", userId: "ola" })).toBeNull();
+    expect(turnRefusal({ ...turn, action: "undo", userId: "ola" })).toBeNull();
   });
 });

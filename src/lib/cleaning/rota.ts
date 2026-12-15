@@ -50,6 +50,37 @@ export function assigneeFor(input: {
   return memberIds[(period + areaIndex) % memberIds.length];
 }
 
+export type TurnAction = "done" | "undo" | "take" | "give-back";
+export type TurnRefusal = "not-started" | "not-yours" | "already-done" | "not-allowed";
+
+/**
+ * Whether someone may do something to the turn that is running, and if not, why.
+ *
+ * - Nothing can be done to a rota whose first turn has not begun.
+ * - Only whoever holds the turn marks it done. Anyone else takes it over first
+ *   ("I'll take it"), which makes them the holder: two presses on purpose, so the
+ *   credit for a turn is never taken by accident or behind someone's back.
+ * - A "done" is undone by whoever ticked it, by whoever holds the turn, or by an admin.
+ * - A turn that is done stays with whoever has it: it is not taken over or given back.
+ */
+export function turnRefusal(input: {
+  action: TurnAction;
+  /** False while the rota's start day is still ahead. */
+  started: boolean;
+  /** Whose turn it is now, after any takeover. */
+  holderId: string | null;
+  /** Who marked it done, or null while it is not done. */
+  doneBy: string | null;
+  userId: string;
+  isAdmin: boolean;
+}): TurnRefusal | null {
+  const { action, started, holderId, doneBy, userId, isAdmin } = input;
+  if (!started) return "not-started";
+  if (action === "done") return doneBy !== null || holderId === userId ? null : "not-yours";
+  if (action === "undo") return doneBy === null || doneBy === userId || holderId === userId || isAdmin ? null : "not-allowed";
+  return doneBy !== null ? "already-done" : null;
+}
+
 /** "Every week", "Every 2 weeks", "Every 3 days". */
 export function describeInterval(intervalDays: number, t: Translate = en): string {
   if (intervalDays === 1) return t("Every day");
