@@ -48,8 +48,10 @@ export async function boughtItemAction(itemId: string, bought: boolean): Promise
 export async function removeItemAction(itemId: string): Promise<ShoppingState> {
   const { user, household, membership } = await requireExtra("shopping");
   const result = idSchema.safeParse(itemId).success ? await removeItem(household.id, user.id, itemId, membership.role === "admin") : "gone";
-  refresh();
+  // Refused: the screen is left as it was, so the reason stays beside the button that was
+  // pressed. A fresh screen has no such button to hang it on; it catches up by itself.
   if (result === "theirs") return { error: "Someone else is buying that, or has bought it. Ask them or an admin to take it off." };
+  refresh();
   if (result === "gone") return { error: "That is no longer on the list." };
   return { saved: true };
 }
