@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { problemIn } from "@/lib/validation";
 import {
   createArea,
   deleteArea,
@@ -27,8 +28,8 @@ const stale = "That turn has ended. The list now shows the current one.";
 
 const areaSchema = z.object({
   name: z.string().trim().min(1, "Give it a name.").max(30, "Keep the name under 30 characters."),
-  intervalDays: z.coerce.number().refine((value) => (INTERVALS as readonly number[]).includes(value), "Pick how often from the list."),
-  estimateMinutes: z.coerce.number().refine((value) => (ESTIMATES as readonly number[]).includes(value), "Pick a time from the list."),
+  intervalDays: z.coerce.number("Pick how often from the list.").refine((value) => (INTERVALS as readonly number[]).includes(value), "Pick how often from the list."),
+  estimateMinutes: z.coerce.number("Pick a time from the list.").refine((value) => (ESTIMATES as readonly number[]).includes(value), "Pick a time from the list."),
 });
 
 const idSchema = z.uuid();
@@ -48,7 +49,7 @@ export async function addAreaAction(_previous: CleaningState, form: FormData): P
   const { household, membership, today } = await context();
   if (membership.role !== "admin") return { error: adminsOnly };
   const parsed = areaSchema.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: parsed.error.issues[0].message, values: { name: String(form.get("name") ?? "") } };
+  if (!parsed.success) return { error: problemIn(parsed.error), values: { name: String(form.get("name") ?? "") } };
   // Starting today unless another day is picked: up to two weeks back, so a rota already
   // running on paper can carry on, and up to two months ahead.
   const picked = String(form.get("startDay") ?? "");
@@ -68,7 +69,7 @@ export async function updateAreaAction(areaId: string, _previous: CleaningState,
   const { household, membership, today } = await context();
   if (membership.role !== "admin") return { error: adminsOnly };
   const parsed = areaSchema.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  if (!parsed.success) return { error: problemIn(parsed.error) };
   const picked = String(form.get("startDay") ?? "");
   const offset = isDay(picked) ? daysBetween(today, picked) : Number.NaN;
   if (picked !== "" && !(offset >= -62 && offset <= 62)) return { error: "Pick a start day within two months of today." };
