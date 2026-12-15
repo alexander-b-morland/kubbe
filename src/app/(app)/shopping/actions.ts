@@ -46,9 +46,11 @@ export async function boughtItemAction(itemId: string, bought: boolean): Promise
 }
 
 export async function removeItemAction(itemId: string): Promise<ShoppingState> {
-  const { household } = await requireExtra("shopping");
-  if (idSchema.safeParse(itemId).success) await removeItem(household.id, itemId);
+  const { user, household, membership } = await requireExtra("shopping");
+  const result = idSchema.safeParse(itemId).success ? await removeItem(household.id, user.id, itemId, membership.role === "admin") : "gone";
   refresh();
+  if (result === "theirs") return { error: "Someone else is buying that, or has bought it. Ask them or an admin to take it off." };
+  if (result === "gone") return { error: "That is no longer on the list." };
   return { saved: true };
 }
 

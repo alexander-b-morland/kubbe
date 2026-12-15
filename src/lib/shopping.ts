@@ -146,11 +146,33 @@ export async function setBought(householdId: string, userId: string, itemId: str
 }
 
 /**
+ * Who may take an item off the list. Something nobody has said they will buy, and
+ * nobody has ticked off, is anyone's to remove. Once someone has claimed it or bought
+ * it, it is theirs: only they, or an admin, take it off. A claim or a tick left by
+ * someone who has moved out holds nobody back.
+ */
+export function mayRemoveItem(item: { claimedBy: string | null; boughtBy: string | null; boughtAt?: Date | null }, userId: string, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  const holder = item.boughtAt || item.boughtBy ? item.boughtBy : item.claimedBy;
+  return holder === null || holder === userId;
+}
+
+/**
  * Take an item off the list. For a dinner ingredient that means nobody needs to buy it,
  * so the dinner then shows it as something the flat already has.
+ *
+ * "theirs" means someone else has said they will buy it, or has bought it: see mayRemoveItem.
  */
-export async function removeItem(householdId: string, itemId: string) {
-  await db.transaction(async (tx) => {
+export async function removeItem(householdId: string, userId: string, itemId: string, isAdmin: boolean): Promise<"ok" | "gone" | "theirs"> {
+  return db.transaction(async (tx) => {
+    // Locked, so a claim or a tick made in the same moment is either seen here or waits.
+    const [found] = await tx
+      .select({ claimedBy: shoppingItem.claimedBy, boughtBy: shoppingItem.boughtBy, boughtAt: shoppingItem.boughtAt })
+      .from(shoppingItem)
+      .where(and(inHousehold(householdId, itemId), isNull(shoppingItem.expenseId)))
+      .for("update");
+    if (!found) return "gone";
+    if (!mayRemoveItem(found, userId, isAdmin)) return "theirs";
     const [removed] = await tx
       .delete(shoppingItem)
       .where(and(inHousehold(householdId, itemId), isNull(shoppingItem.expenseId)))
@@ -158,6 +180,7 @@ export async function removeItem(householdId: string, itemId: string) {
     if (removed?.ingredientId && !removed.boughtAt) {
       await tx.update(dishIngredient).set({ atHome: true }).where(eq(dishIngredient.id, removed.ingredientId));
     }
+    return "ok";
   });
 }
 

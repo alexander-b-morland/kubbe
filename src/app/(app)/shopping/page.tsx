@@ -10,7 +10,7 @@ import { describeDinnerDay } from "@/lib/dinner/plan";
 import { hasExtra } from "@/lib/extras";
 import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
-import { goingTo, listBought, listToBuy } from "@/lib/shopping";
+import { goingTo, listBought, listToBuy, mayRemoveItem } from "@/lib/shopping";
 import { addDays, dayInZone } from "@/lib/time";
 import { boughtItemAction, claimItemAction, removeItemAction } from "./actions";
 import { AddItemForm, PayForm } from "./shopping-forms";
@@ -23,7 +23,8 @@ export const metadata: Metadata = { title: "Shopping" };
 
 export default async function ShoppingPage() {
   const t = await getT();
-  const { user, household } = await requireExtra("shopping");
+  const { user, household, membership } = await requireExtra("shopping");
+  const admin = membership.role === "admin";
   const now = new Date();
   const today = dayInZone(now, household.timeZone);
   const [toBuy, bought, members] = await Promise.all([listToBuy(household.id), listBought(household.id, now), listMembers(household.id)]);
@@ -141,14 +142,16 @@ export default async function ShoppingPage() {
                         {claimedByMe ? t("Not me after all") : t("I'll buy it")}
                       </ActionButton>
                     ) : null}
-                    <ActionButton
-                      look="link"
-                      about={item.name}
-                      confirm={item.ingredientId ? t`Take ${item.name} off the list? The dinner will show it as something you already have.` : t`Take ${item.name} off the list?`}
-                      action={removeItemAction.bind(null, item.id)}
-                    >
-                      {t("Remove")}
-                    </ActionButton>
+                    {mayRemoveItem(item, user.id, admin) ? (
+                      <ActionButton
+                        look="link"
+                        about={item.name}
+                        confirm={item.ingredientId ? t`Take ${item.name} off the list? The dinner will show it as something you already have.` : t`Take ${item.name} off the list?`}
+                        action={removeItemAction.bind(null, item.id)}
+                      >
+                        {t("Remove")}
+                      </ActionButton>
+                    ) : null}
                   </span>
                 </div>
               </li>
