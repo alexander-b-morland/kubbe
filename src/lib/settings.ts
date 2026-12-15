@@ -4,6 +4,7 @@ import { booking, household, membership, removalNotice, resource } from "@/db/sc
 import { DEFAULT_RESOURCES } from "@/lib/booking/defaults";
 import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { releaseDinnerDuties } from "@/lib/dinner/service";
+import { rememberLeaver } from "@/lib/expenses";
 import { generateJoinCode } from "@/lib/join-code";
 import { MEMBER_COLOURS } from "@/lib/member-colours";
 import { forgetNotices, tell } from "@/lib/notices";
@@ -221,6 +222,8 @@ export async function removeMember(householdId: string, userId: string, options:
     await releaseDinnerDuties(tx, householdId, userId);
     // What they were told here ("Kari made you an admin") is no longer theirs to read.
     await forgetNotices(tx, householdId, userId);
+    // Their debts stay behind, so their name does too.
+    await rememberLeaver(tx, householdId, userId);
     await tx.delete(membership).where(and(eq(membership.householdId, householdId), eq(membership.userId, userId)));
     // Removed by an admin, they would otherwise land on the start screen without knowing why.
     if (options.tellThem) {

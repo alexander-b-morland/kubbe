@@ -3,13 +3,14 @@
 import { useActionState, useState } from "react";
 import { SplitFields } from "@/components/money/split-fields";
 import { Field, FormError, Locked, Saved, selectLook, SubmitButton } from "@/components/ui/form";
-import { formatAmount } from "@/lib/money";
+import { DESCRIPTION_LENGTH, formatAmount } from "@/lib/money";
 import { addExpenseAction, updateExpenseAction, type ExpenseState } from "./actions";
 import { useT } from "@/lib/i18n/client";
 
 type Person = { userId: string; name: string };
 
-type Existing = { id: string; description: string; amount: number; paidBy: string; shares: Record<string, number> };
+/** `paidByName` is what to call whoever paid when they no longer live here. */
+type Existing = { id: string; description: string; amount: number; paidBy: string; paidByName?: string; shares: Record<string, number> };
 
 /** Log something one person paid for, or correct one that is already logged. */
 export function ExpenseForm({
@@ -33,7 +34,7 @@ export function ExpenseForm({
     return result;
   }, undefined);
   // Someone who paid but has moved out stays selectable while correcting their expense.
-  const payers = existing && !people.some((person) => person.userId === existing.paidBy) ? [...people, { userId: existing.paidBy, name: t("Someone who moved out") }] : people;
+  const payers = existing && !people.some((person) => person.userId === existing.paidBy) ? [...people, { userId: existing.paidBy, name: existing.paidByName ?? t("Someone who moved out") }] : people;
   return (
     <form key={existing ? JSON.stringify(existing) : "new"} action={formAction} noValidate className="flex flex-col gap-4">
       <Locked>
@@ -41,7 +42,8 @@ export function ExpenseForm({
         label={t("What was it for")}
         name="description"
         placeholder={t("Toilet paper and dish soap")}
-        maxLength={80}
+        // One made from a long shopping list may already be longer: it can stay that long.
+        maxLength={Math.max(DESCRIPTION_LENGTH, existing?.description.length ?? 0)}
         defaultValue={state?.values?.description ?? existing?.description}
       />
       <Field

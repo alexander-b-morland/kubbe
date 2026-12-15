@@ -51,6 +51,10 @@ export type ToDoInput = {
   unanswered: readonly { id: string; title: string; when: string; day?: string }[];
   /** What this person should pay to settle up, with the amount ready to show. */
   owe?: readonly { to: string; name: string; amount: string }[];
+  /** Repayments someone recorded to this person, waiting for them to say whether the money came. */
+  confirm?: readonly { id: string; name: string; amount: string }[];
+  /** Repayments this person recorded that the other said never arrived. */
+  refused?: readonly { id: string; name: string; amount: string }[];
 };
 
 /** How many dinner invitations are asked one by one. The rest are counted in one line. */
@@ -176,6 +180,25 @@ export function buildToDos(input: ToDoInput, t: Translate = en): ToDo[] {
       },
       happening.day,
     );
+  }
+
+  for (const repayment of input.confirm ?? []) {
+    add({
+      key: `confirm-${repayment.id}`,
+      area: "expenses",
+      what: t`Confirm that ${repayment.name} paid you ${repayment.amount}`,
+      detail: t("Or say it never arrived."),
+      href: "/expenses",
+    });
+  }
+  for (const repayment of input.refused ?? []) {
+    add({
+      key: `refused-${repayment.id}`,
+      area: "expenses",
+      what: t`${repayment.name} never got your ${repayment.amount}`,
+      detail: t("It does not count. Sort it out, then take it back."),
+      href: "/expenses",
+    });
   }
 
   for (const debt of input.owe ?? []) {

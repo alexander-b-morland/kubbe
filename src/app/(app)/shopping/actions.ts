@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { hasExtra } from "@/lib/extras";
+import { getT } from "@/lib/i18n/server";
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
 import { AMOUNT_MESSAGES, amountProblem, parseAmount } from "@/lib/money";
@@ -68,7 +69,7 @@ export async function payForBoughtAction(_previous: ShoppingState, form: FormDat
   const sharedBy = form.getAll("sharedBy").map(String);
   if (sharedBy.length === 0) return { error: "Tick at least one person to split it between.", values: { amount: typed } };
 
-  const result = await payForBought(household.id, user.id, amount, sharedBy, new Date());
+  const result = await payForBought(household.id, user.id, amount, sharedBy, new Date(), await getT());
   if (result === "nothing") return { error: "There is nothing ticked off to pay for. Tick off what you bought first." };
   if (result === "nobody") return { error: "None of those people live here any more.", values: { amount: typed } };
   refresh();

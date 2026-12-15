@@ -22,9 +22,10 @@ import { hasExtra } from "@/lib/extras";
 import { listUpcoming } from "@/lib/happenings";
 import { listMembers } from "@/lib/households";
 import { formatJoinCode } from "@/lib/join-code";
-import { balances, formatAmount, mySettlements, settleUp } from "@/lib/money";
+import { formatAmount, leftToPay, mySettlements, myTotals, openDebts } from "@/lib/money";
 import { requireHousehold } from "@/lib/session";
-import { listExpenses, listToBuy } from "@/lib/shopping";
+import { listExpenses, listFormerMembers } from "@/lib/expenses";
+import { listToBuy } from "@/lib/shopping";
 import { listNames } from "@/lib/names";
 import { timeAgo, addDays, dayInZone, daysBetween, describeDay, minutesInZone, shortDate } from "@/lib/time";
 import { ActionButton } from "@/components/ui/action-button";
@@ -51,7 +52,7 @@ export default async function HomePage() {
   const today = dayInZone(now, timeZone);
   const on = (key: Parameters<typeof hasExtra>[1]) => hasExtra(household, key);
 
-  const [resources, members, upcoming, rota, notes, happenings, dinners, toBuy, expenses, notices] = await Promise.all([
+  const [resources, members, upcoming, rota, notes, happenings, dinners, toBuy, expenses, movedOut, notices] = await Promise.all([
     listResources(household.id),
     listMembers(household.id),
     listMyUpcoming(household.id, user.id, now).then((bookings) => bookings.filter((booking) => on(booking.kind === "shower" ? "shower" : "laundry"))),
@@ -60,10 +61,13 @@ export default async function HomePage() {
     on("happenings") ? listUpcoming(household.id, now) : [],
     on("dinner") ? listUpcomingDinners(household.id, today, minutesInZone(now, timeZone)) : [],
     on("shopping") || on("dinner") ? listToBuy(household.id) : [],
-    on("expenses") ? listExpenses(household.id) : [],
+    on("expenses") ? listExpenses(household.id, now) : [],
+    on("expenses") ? listFormerMembers(household.id) : [],
     listNotices(household.id, user.id),
   ]);
   const people = new Map<string, PersonLike>(members.map((member) => [member.userId, member]));
+  // A debt with someone who moved out still carries their name.
+  for (const former of movedOut) people.set(former.userId, { ...former, name: t`${former.name} (moved out)` });
   const me = people.get(user.id);
   const nameOf = (userId: string) => people.get(userId)?.name ?? t("Someone who moved out");
   const money = (amount: number) => formatAmount(amount, household.currency);
@@ -115,9 +119,13 @@ export default async function HomePage() {
   const nextDinner = dinners.find((dinner) => !dinner.cancelled);
   // What you said no to is not what is next for you.
   const nextHappening = happenings.find((happening) => !happening.notGoing.includes(user.id));
-  const net = balances(expenses);
-  const balance = net.get(user.id) ?? 0;
-  const { owe, owed } = mySettlements(settleUp(net), user.id);
+  const debts = openDebts(expenses, household.simplifyDebts);
+  const balance = myTotals(debts, user.id);
+  const { owe, owed } = mySettlements(debts, user.id);
+  // Repayments this person has to answer, and ones of theirs that were said to have never arrived.
+  const repayments = expenses.filter((entry) => entry.isSettlement && entry.state !== "confirmed");
+  const toConfirm = repayments.filter((entry) => entry.state === "pending" && entry.shares[0]?.userId === user.id);
+  const refused = repayments.filter((entry) => entry.state === "disputed" && entry.paidBy === user.id);
   const openNotes = notes.filter((note) => !note.doneAt);
   const openTasks = openNotes.filter((note) => note.isTask).length;
   const myTasks = openNotes.filter((note) => note.isTask && note.assigneeId === user.id);
@@ -139,7 +147,10 @@ export default async function HomePage() {
         }
       : { status: t("Nothing planned"), detail: t("Plan a dinner") },
     shopping: { status: toBuy.length === 0 ? t("Nothing to buy") : t`${toBuy.length} to buy`, detail: toBuy.length > 0 ? toBuy.slice(0, 3).map((item) => item.name).join(", ") : undefined },
-    expenses: { status: balance > 0 ? t`You're owed ${money(balance)}` : balance < 0 ? t`You owe ${money(balance)}` : t("All square") },
+    expenses: {
+      status: balance.owe > 0 ? t`You owe ${money(balance.owe)}` : balance.owed > 0 ? t`You're owed ${money(balance.owed)}` : t("All square"),
+      detail: balance.owe > 0 && balance.owed > 0 ? t`You're owed ${money(balance.owed)}` : undefined,
+    },
     happenings: nextHappening
       ? { status: nextHappening.title, detail: describeWhen(nextHappening.startsAt, now, timeZone, t) }
       : { status: t("Nothing planned"), detail: t("Suggest something") },
@@ -154,7 +165,9 @@ export default async function HomePage() {
     me: user.id,
     today,
     nowMinutes: minutesInZone(now, timeZone),
-    owe: on("expenses") ? owe.map((transfer) => ({ to: transfer.to, name: nameOf(transfer.to), amount: money(transfer.amount) })) : [],
+    owe: on("expenses") ? owe.filter((debt) => leftToPay(debt) > 0).map((debt) => ({ to: debt.to, name: nameOf(debt.to), amount: money(leftToPay(debt)) })) : [],
+    confirm: toConfirm.map((entry) => ({ id: entry.id, name: nameOf(entry.paidBy), amount: money(entry.amount) })),
+    refused: refused.map((entry) => ({ id: entry.id, name: nameOf(entry.shares[0]?.userId ?? ""), amount: money(entry.amount) })),
     turns: myTurns.map((turn) => ({ id: turn.areaId, name: turn.name, lastDay: turn.lastDay })),
     dinners,
     buying: toBuy.filter((item) => item.claimedBy === user.id).map((item) => item.name),
