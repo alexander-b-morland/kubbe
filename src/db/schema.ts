@@ -438,6 +438,13 @@ export const dinner = pgTable(
     decidedBy: text("decided_by").references(() => user.id, { onDelete: "set null" }),
     /** A dinner made from a weekday rule that someone then called off. */
     cancelled: boolean("cancelled").notNull().default(false),
+    /**
+     * Who planned it. Null for a dinner made from a fixed dinner day, and for dinners
+     * from before this was kept. Whoever planned it, or an admin, is in charge of it.
+     */
+    plannedBy: text("planned_by").references(() => user.id, { onDelete: "set null" }),
+    /** Who called it off, while it is called off. */
+    cancelledBy: text("cancelled_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: createdAt(),
   },
   (table) => [uniqueIndex("dinner_one_per_day").on(table.householdId, table.day)],
@@ -550,6 +557,39 @@ export const shoppingItem = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index("shopping_item_household_idx").on(table.householdId, table.createdAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Notices. Something that happened to one person while they were not looking:
+// "Kari made you an admin". Home shows the ones not seen yet. See src/lib/notices.ts.
+// ---------------------------------------------------------------------------
+
+export const notice = pgTable(
+  "notice",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => household.id, { onDelete: "cascade" }),
+    /** Who it is for. */
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    /** Who did it. Null once they have deleted their account. */
+    actorId: text("actor_id").references(() => user.id, { onDelete: "set null" }),
+    /** One of NOTICE_KINDS. */
+    kind: text("kind").notNull(),
+    /**
+     * The values the sentence needs, strings and numbers only. Kept here, so the
+     * sentence still reads right after the thing it is about is gone.
+     */
+    data: jsonb("data").$type<Record<string, string | number>>().notNull().default({}),
+    /** An address in the app that it leads to. */
+    href: text("href"),
+    createdAt: createdAt(),
+    seenAt: timestamp("seen_at", { withTimezone: true }),
+  },
+  (table) => [index("notice_user_idx").on(table.userId, table.createdAt)],
 );
 
 export type Household = typeof household.$inferSelect;

@@ -64,6 +64,13 @@
       "when": 1795140459007,
       "tag": "0008_fifth_round",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797339386411,
+      "tag": "0009_security_authorization",
+      "breakpoints": true
     }
   ]
 }
