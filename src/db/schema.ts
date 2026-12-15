@@ -94,6 +94,8 @@ export const household = pgTable("household", {
     .default(sql`'{shower,laundry,cleaning,dinner,happenings,shopping,expenses,board}'::text[]`),
   /** What an amount of money is followed by: "kr". */
   currency: text("currency").notNull().default("kr"),
+  /** Debts shown as the fewest payments across the whole household, instead of pair by pair. */
+  simplifyDebts: boolean("simplify_debts").notNull().default(false),
   createdBy: text("created_by")
     .notNull()
     .references(() => user.id),
@@ -345,8 +347,69 @@ export const expense = pgTable(
     /** Who entered it. They can change or remove it, as can whoever paid and an admin. */
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
     createdAt: createdAt(),
+    /** Who last changed it, and when. Null until someone does. */
+    updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }),
+    /**
+     * For a repayment: "pending" until the person owed confirms it, "confirmed", or
+     * "disputed" (it never arrived, so it does not count). The default is "confirmed",
+     * which is what every row written before this column existed reads as. A pending one
+     * counts as confirmed once it is old enough: see repaymentState in src/lib/money.ts.
+     */
+    repaymentState: text("repayment_state").notNull().default("confirmed"),
+    /** Who confirmed or disputed a repayment, and when. */
+    answeredBy: text("answered_by").references(() => user.id, { onDelete: "set null" }),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
   },
   (table) => [index("expense_household_idx").on(table.householdId, table.createdAt)],
+);
+
+/**
+ * What happened to the money, one row per change: an expense added, changed or removed,
+ * a repayment recorded, confirmed, disputed or removed. Rows are only ever added, and
+ * they outlive the expense they are about (no foreign key to it on purpose). Written by
+ * recordMoneyEvent in src/lib/expenses.ts, and nowhere else.
+ */
+export const expenseEvent = pgTable(
+  "expense_event",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => household.id, { onDelete: "cascade" }),
+    expenseId: uuid("expense_id").notNull(),
+    /** "added" | "changed" | "removed" | "repaid" | "confirmed" | "disputed". */
+    kind: text("kind").notNull(),
+    actorId: text("actor_id").references(() => user.id, { onDelete: "set null" }),
+    /** The expense as it was before and after: see MoneySnapshot in src/lib/money.ts. */
+    before: jsonb("before"),
+    after: jsonb("after"),
+    /** Everyone whose money this touches, other than whoever did it. */
+    affected: text("affected").array().notNull().default(sql`'{}'::text[]`),
+    createdAt: createdAt(),
+  },
+  (table) => [index("expense_event_household_idx").on(table.householdId, table.createdAt)],
+);
+
+/**
+ * Someone who used to live in a household. Kept so that a debt with them still carries
+ * their name, and so that they can still see what they owe and are owed there.
+ */
+export const formerMember = pgTable(
+  "former_member",
+  {
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => household.id, { onDelete: "cascade" }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    colour: text("colour").notNull(),
+    avatar: text("avatar"),
+    leftAt: timestamp("left_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.householdId, table.userId] }), index("former_member_user_idx").on(table.userId)],
 );
 
 export const expenseShare = pgTable(
