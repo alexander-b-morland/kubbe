@@ -9,7 +9,7 @@ import type { FormState } from "@/lib/form-state";
 import { joinHousehold } from "@/lib/households";
 import { getLocale, getT, rememberLocale, savedLocale, saveLocale } from "@/lib/i18n/server";
 import { isJoinCode, normaliseJoinCode } from "@/lib/join-code";
-import { allowAttempt, clientAddress, tooManyAttempts } from "@/lib/rate-limit";
+import { allowAll, allowAttempt, clientAddress, signInLimits, tooManyAttempts } from "@/lib/rate-limit";
 import { safeNextPath } from "@/lib/session";
 
 const signUpSchema = z.object({
@@ -73,12 +73,9 @@ export async function signIn(_previous: FormState, form: FormData): Promise<Form
   const values = { email: text(form, "email") };
   const parsed = signInSchema.safeParse({ ...values, password: text(form, "password") });
   if (!parsed.success) return { error: parsed.error.issues[0].message, values };
-  // Guessing passwords is slowed down per account and per address.
-  const [byEmail, byAddress] = await Promise.all([
-    allowAttempt(`sign-in:email:${parsed.data.email}`, 8, 900),
-    allowAttempt(`sign-in:address:${await clientAddress()}`, 40, 900),
-  ]);
-  if (!byEmail || !byAddress) return { error: tooManyAttempts, values };
+  // Guessing passwords is slowed down. See signInLimits for what is counted, and why a
+  // stranger who knows an address can no longer lock its owner out.
+  if (!(await allowAll(signInLimits(parsed.data.email, await clientAddress())))) return { error: tooManyAttempts, values };
 
   let signedIn: string | undefined;
   try {
@@ -97,7 +94,22 @@ export async function signIn(_previous: FormState, form: FormData): Promise<Form
   redirect(safeNextPath(form.get("next"), "/home"));
 }
 
+/** Ends this session: its row is deleted, so the cookie is worth nothing from the next request on. */
 export async function signOut() {
   await auth.api.signOut({ headers: await headers() });
+  redirect("/");
+}
+
+/**
+ * "Sign out everywhere": ends every session of the account, on every phone and laptop,
+ * this one included. For a phone that was lost, or a shared computer left signed in.
+ */
+export async function signOutEverywhere(): Promise<FormState> {
+  try {
+    await auth.api.revokeSessions({ headers: await headers() });
+  } catch (error) {
+    // Not signed in any more: there is nothing left to end, and the front page says so.
+    if (!(error instanceof APIError && (error.status === "UNAUTHORIZED" || error.statusCode === 401))) throw error;
+  }
   redirect("/");
 }
