@@ -6,6 +6,7 @@ import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { releaseDinnerDuties } from "@/lib/dinner/service";
 import { generateJoinCode } from "@/lib/join-code";
 import { MEMBER_COLOURS } from "@/lib/member-colours";
+import { forgetNotices, tell } from "@/lib/notices";
 import { dayInZone, isTimeZone } from "@/lib/time";
 
 // Database changes behind the Household screen. Callers have already established
@@ -158,7 +159,13 @@ export type MemberChange =
   | { ok: true; householdDeleted?: boolean }
   | { ok: false; reason: "last-admin" | "not-found" };
 
-export async function setMemberRole(householdId: string, userId: string, role: "admin" | "member"): Promise<MemberChange> {
+/**
+ * Make someone an admin, or an ordinary member again. Any admin can do either to any
+ * other admin: there is no founder who cannot be demoted (the owner's decision). What
+ * there is instead is that it never happens silently: whoever's role changed is told
+ * who did it, in the same transaction as the change.
+ */
+export async function setMemberRole(householdId: string, userId: string, role: "admin" | "member", actorId: string | null = null): Promise<MemberChange> {
   return db.transaction(async (tx): Promise<MemberChange> => {
     if (!(await lockHousehold(tx, householdId))) return { ok: false, reason: "not-found" };
     const [target] = await tx
@@ -169,10 +176,12 @@ export async function setMemberRole(householdId: string, userId: string, role: "
     if (target.role === "admin" && role === "member" && (await otherAdmins(tx, householdId, userId)) === 0) {
       return { ok: false, reason: "last-admin" };
     }
+    if (target.role === role) return { ok: true };
     await tx
       .update(membership)
       .set({ role })
       .where(and(eq(membership.householdId, householdId), eq(membership.userId, userId)));
+    await tell(tx, { householdId, to: userId, actorId, kind: role === "admin" ? "made-admin" : "made-member", href: "/settings" });
     return { ok: true };
   });
 }
@@ -210,6 +219,8 @@ export async function removeMember(householdId: string, userId: string, options:
     await pinCurrentTurns(tx, householdId, dayInZone(new Date(), locked.timeZone));
     await tx.delete(booking).where(and(eq(booking.householdId, householdId), eq(booking.userId, userId)));
     await releaseDinnerDuties(tx, householdId, userId);
+    // What they were told here ("Kari made you an admin") is no longer theirs to read.
+    await forgetNotices(tx, householdId, userId);
     await tx.delete(membership).where(and(eq(membership.householdId, householdId), eq(membership.userId, userId)));
     // Removed by an admin, they would otherwise land on the start screen without knowing why.
     if (options.tellThem) {

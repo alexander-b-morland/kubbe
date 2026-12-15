@@ -202,6 +202,11 @@ export default async function CleaningPage() {
                         <ActionButton about={row.name} action={undoDoneAction.bind(null, row.areaId, row.period)}>
                           {t("Undo")}
                         </ActionButton>
+                      ) : yours || admin ? (
+                        // Someone else's tick: whoever's turn it is, or an admin, can take it off, and is asked first.
+                        <ActionButton about={row.name} confirm={t`Mark ${row.name} as not done after all?`} action={undoDoneAction.bind(null, row.areaId, row.period)}>
+                          {t("Undo")}
+                        </ActionButton>
                       ) : null
                     ) : yours ? (
                       <ActionButton look="filled" about={row.name} pendingLabel={t("Saving…")} action={markDoneAction.bind(null, row.areaId, row.period)}>

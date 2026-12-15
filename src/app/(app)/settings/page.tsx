@@ -58,7 +58,9 @@ export default async function HouseholdPage() {
                 </div>
                 {admin && !self ? (
                   <div className="flex flex-wrap justify-end gap-2">
+                    {/* A key per role: once the role has changed this is another button, not the same one still asking. */}
                     <ActionButton
+                      key={member.role}
                       label={member.role === "admin" ? t`Remove ${member.name} as admin` : t`Make ${member.name} admin`}
                       confirm={member.role === "admin" ? t`Stop ${member.name} being an admin?` : t`Make ${member.name} an admin? They can then change rules and remove people.`}
                       action={setRoleAction.bind(null, member.userId, member.role === "admin" ? "member" : "admin")}

@@ -103,18 +103,30 @@ export async function redealTurnsAction(): Promise<CleaningState> {
 
 type TurnChange = typeof markDone;
 
+const refusals: Record<Exclude<Awaited<ReturnType<TurnChange>>, "ok">, string> = {
+  gone,
+  stale,
+  "not-started": "That has not started yet. There is nothing to do until its first turn begins.",
+  "not-yours": "That turn is someone else's. Press \"I'll take it\" first if you are doing it for them.",
+  "already-done": "That turn is already done.",
+  "not-allowed": "Only whoever marked it done, whoever's turn it is, or an admin can undo that.",
+};
+
 /**
  * The four things a person can do to a turn all look the same from here. The period
  * comes from the screen the person pressed on: if a new period has started since that
- * screen was drawn, nothing is changed and they are told.
+ * screen was drawn, nothing is changed and they are told. Who may do what is decided in
+ * the service, from what the database holds (see turnRefusal).
  */
 async function changeTurn(change: TurnChange, areaId: string, period: number): Promise<CleaningState> {
-  const { user, household, today } = await context();
+  const { user, household, membership, today } = await context();
   const valid = idSchema.safeParse(areaId).success && periodSchema.safeParse(period).success;
-  const result = valid ? await change(household.id, user.id, areaId, today, period) : "gone";
+  const result = valid
+    ? await change({ householdId: household.id, userId: user.id, isAdmin: membership.role === "admin", areaId, today, period })
+    : "gone";
   refresh();
   if (result === "ok") return { saved: true };
-  return { error: result === "stale" ? stale : gone };
+  return { error: refusals[result] };
 }
 
 export const markDoneAction = async (areaId: string, period: number) => changeTurn(markDone, areaId, period);

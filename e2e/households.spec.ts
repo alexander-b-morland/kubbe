@@ -101,7 +101,7 @@ test("create a household, invite a roommate by link, sign back in", async ({ bro
   await main.getByRole("link", { name: "You", exact: true }).click();
   await expect(knut.getByTestId("headline").filter({ visible: true })).toHaveText("Knut");
   await expect(knut.getByRole("heading", { level: 1 })).toContainText("living in Kollektivet");
-  await knut.getByRole("button", { name: "Sign out" }).click();
+  await knut.getByRole("button", { name: "Sign out", exact: true }).click();
   await expect(knut).toHaveURL(/\/$/);
   await knut.goto("/home");
   await expect(knut).toHaveURL(/\/sign-in$/);

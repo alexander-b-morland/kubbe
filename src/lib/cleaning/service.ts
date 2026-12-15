@@ -1,7 +1,7 @@
 import { and, asc, count, eq, gte, inArray, sum } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { cleaningArea, cleaningDone, cleaningTakeover, household, membership, user } from "@/db/schema";
-import { assigneeFor, periodDays, periodOn} from "./rota";
+import { assigneeFor, periodDays, periodOn, turnRefusal, type TurnAction, type TurnRefusal } from "./rota";
 
 // Database work behind the Cleaning screen. Callers have already established who is
 // asking and which household they are in (see requireHousehold).
@@ -266,69 +266,89 @@ export async function redealTurns(householdId: string, today: string): Promise<n
   });
 }
 
-/** "stale" means the screen showed an earlier period than the one that is running now. */
-export type TurnResult = "ok" | "gone" | "stale";
+/**
+ * "stale" means the screen showed an earlier period than the one that is running now.
+ * The rest are refusals: see turnRefusal in rota.ts.
+ */
+export type TurnResult = "ok" | "gone" | "stale" | TurnRefusal;
 
 /**
- * Whether the room is in this household, and whether the period the person was looking
- * at is still the one running. A phone can show last week's screen for days.
+ * Do one thing to the turn that is running: mark it done, undo that, take it over or
+ * give it back. Everything is read and decided inside one transaction with the room
+ * locked, so "I'll take it" and "Done" pressed at the same moment happen one after the
+ * other, and the rules in turnRefusal are checked against what is really there.
+ *
+ * The period comes from the screen the person pressed on: a phone can show last week's
+ * screen for days, and then nothing is changed.
  */
-async function currentTurn(householdId: string, areaId: string, today: string, shownPeriod: number): Promise<TurnResult> {
-  const [found] = await db
-    .select()
-    .from(cleaningArea)
-    .where(and(eq(cleaningArea.id, areaId), eq(cleaningArea.householdId, householdId)));
-  if (!found) return "gone";
-  return periodOn(found, today) === shownPeriod ? "ok" : "stale";
+async function changeTurn(
+  action: TurnAction,
+  input: { householdId: string; userId: string; isAdmin: boolean; areaId: string; today: string; period: number },
+): Promise<TurnResult> {
+  const { householdId, userId, isAdmin, areaId, today, period } = input;
+  return db.transaction(async (tx): Promise<TurnResult> => {
+    const [found] = await tx
+      .select()
+      .from(cleaningArea)
+      .where(and(eq(cleaningArea.id, areaId), eq(cleaningArea.householdId, householdId)))
+      .for("update");
+    if (!found) return "gone";
+    if (periodOn(found, today) !== period) return "stale";
+
+    // Whose turn it is depends on the room's place among the rooms and on who lives here.
+    const [areas, people, [held], [done]] = await Promise.all([
+      tx.select({ id: cleaningArea.id }).from(cleaningArea).where(eq(cleaningArea.householdId, householdId)).orderBy(asc(cleaningArea.createdAt)),
+      tx.select({ userId: membership.userId }).from(membership).where(eq(membership.householdId, householdId)).orderBy(asc(membership.joinedAt), asc(membership.userId)),
+      tx.select().from(cleaningTakeover).where(and(eq(cleaningTakeover.areaId, areaId), eq(cleaningTakeover.period, period))),
+      tx.select().from(cleaningDone).where(and(eq(cleaningDone.areaId, areaId), eq(cleaningDone.period, period))),
+    ]);
+    const memberIds = people.map((person) => person.userId);
+    const holderId = assigneeFor({ period, areaIndex: areas.findIndex((area) => area.id === areaId), memberIds, takenBy: held?.userId });
+
+    const refusal = turnRefusal({ action, started: today >= found.startDay, holderId, doneBy: done?.doneBy ?? null, userId, isAdmin });
+    if (refusal) return refusal;
+
+    if (action === "done") {
+      // Whoever holds the turn is recorded as having done it: that is who the tally credits.
+      await tx.insert(cleaningDone).values({ areaId, period, doneBy: userId }).onConflictDoNothing();
+    } else if (action === "undo") {
+      await tx.delete(cleaningDone).where(and(eq(cleaningDone.areaId, areaId), eq(cleaningDone.period, period)));
+    } else if (action === "take") {
+      if (holderId !== userId) {
+        await tx
+          .insert(cleaningTakeover)
+          .values({ areaId, period, userId, pinned: false })
+          .onConflictDoUpdate({ target: [cleaningTakeover.areaId, cleaningTakeover.period], set: { userId, pinned: false } });
+      }
+    } else {
+      await tx
+        .delete(cleaningTakeover)
+        .where(
+          and(
+            eq(cleaningTakeover.areaId, areaId),
+            eq(cleaningTakeover.period, period),
+            eq(cleaningTakeover.userId, userId),
+            eq(cleaningTakeover.pinned, false),
+          ),
+        );
+    }
+    return "ok";
+  });
 }
 
-/** Mark the current period of a room as cleaned. Anyone living there can, whoever's turn it was. */
-export async function markDone(householdId: string, userId: string, areaId: string, today: string, period: number): Promise<TurnResult> {
-  const state = await currentTurn(householdId, areaId, today, period);
-  if (state === "ok") await db.insert(cleaningDone).values({ areaId, period, doneBy: userId }).onConflictDoNothing();
-  return state;
-}
+type TurnInput = Parameters<typeof changeTurn>[1];
 
-/** Take back your own "done" for the current period. */
-export async function undoDone(householdId: string, userId: string, areaId: string, today: string, period: number): Promise<TurnResult> {
-  const state = await currentTurn(householdId, areaId, today, period);
-  if (state === "ok") {
-    await db
-      .delete(cleaningDone)
-      .where(and(eq(cleaningDone.areaId, areaId), eq(cleaningDone.period, period), eq(cleaningDone.doneBy, userId)));
-  }
-  return state;
-}
+/** Mark the current period of a room as cleaned. Only whoever holds the turn can. */
+export const markDone = (input: TurnInput) => changeTurn("done", input);
+
+/** Take a "done" back: whoever ticked it, whoever holds the turn, or an admin. */
+export const undoDone = (input: TurnInput) => changeTurn("undo", input);
 
 /** Take the current turn of a room over from whoever has it. */
-export async function takeOver(householdId: string, userId: string, areaId: string, today: string, period: number): Promise<TurnResult> {
-  const state = await currentTurn(householdId, areaId, today, period);
-  if (state === "ok") {
-    await db
-      .insert(cleaningTakeover)
-      .values({ areaId, period, userId, pinned: false })
-      .onConflictDoUpdate({ target: [cleaningTakeover.areaId, cleaningTakeover.period], set: { userId, pinned: false } });
-  }
-  return state;
-}
+export const takeOver = (input: TurnInput) => changeTurn("take", input);
 
 /** Hand a turn you took over back to whoever's turn it was. */
-export async function giveBack(householdId: string, userId: string, areaId: string, today: string, period: number): Promise<TurnResult> {
-  const state = await currentTurn(householdId, areaId, today, period);
-  if (state === "ok") {
-    await db
-      .delete(cleaningTakeover)
-      .where(
-        and(
-          eq(cleaningTakeover.areaId, areaId),
-          eq(cleaningTakeover.period, period),
-          eq(cleaningTakeover.userId, userId),
-          eq(cleaningTakeover.pinned, false),
-        ),
-      );
-  }
-  return state;
-}
+export const giveBack = (input: TurnInput) => changeTurn("give-back", input);
 
 /**
  * What each person has marked done since a point in time: how many turns, and how many

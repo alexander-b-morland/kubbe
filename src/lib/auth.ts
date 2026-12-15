@@ -17,9 +17,13 @@ export const auth = betterAuth({
     requireEmailVerification: false,
   },
   session: {
-    // Keep a short-lived signed copy of the session in the cookie, so most
-    // requests do not need a database trip just to know who is asking.
-    cookieCache: { enabled: true, maxAge: 5 * 60 },
+    // No signed copy of the session in the cookie. With one, a cookie copied before
+    // "Sign out" kept working until the copy ran out (five minutes, as it was set), because
+    // the copy is trusted without asking the database. Now every request looks its session
+    // up, so signing out, and "Sign out everywhere", end it on the very next request.
+    // The cost is that one lookup per request, next to the membership one that
+    // requireHousehold already makes.
+    cookieCache: { enabled: false },
   },
   // Must be last: lets server actions set the session cookie.
   plugins: [nextCookies()],

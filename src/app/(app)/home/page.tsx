@@ -27,6 +27,9 @@ import { requireHousehold } from "@/lib/session";
 import { listExpenses, listToBuy } from "@/lib/shopping";
 import { listNames } from "@/lib/names";
 import { timeAgo, addDays, dayInZone, daysBetween, describeDay, minutesInZone, shortDate } from "@/lib/time";
+import { ActionButton } from "@/components/ui/action-button";
+import { describeNotice, listNotices } from "@/lib/notices";
+import { noticesSeenAction } from "./actions";
 import { ShareCode } from "./share-code";
 import { getT } from "@/lib/i18n/server";
 
@@ -48,7 +51,7 @@ export default async function HomePage() {
   const today = dayInZone(now, timeZone);
   const on = (key: Parameters<typeof hasExtra>[1]) => hasExtra(household, key);
 
-  const [resources, members, upcoming, rota, notes, happenings, dinners, toBuy, expenses] = await Promise.all([
+  const [resources, members, upcoming, rota, notes, happenings, dinners, toBuy, expenses, notices] = await Promise.all([
     listResources(household.id),
     listMembers(household.id),
     listMyUpcoming(household.id, user.id, now).then((bookings) => bookings.filter((booking) => on(booking.kind === "shower" ? "shower" : "laundry"))),
@@ -58,12 +61,19 @@ export default async function HomePage() {
     on("dinner") ? listUpcomingDinners(household.id, today, minutesInZone(now, timeZone)) : [],
     on("shopping") || on("dinner") ? listToBuy(household.id) : [],
     on("expenses") ? listExpenses(household.id) : [],
+    listNotices(household.id, user.id),
   ]);
   const people = new Map<string, PersonLike>(members.map((member) => [member.userId, member]));
   const me = people.get(user.id);
   const nameOf = (userId: string) => people.get(userId)?.name ?? t("Someone who moved out");
   const money = (amount: number) => formatAmount(amount, household.currency);
   const shortNote = (text: string) => (text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text);
+
+  // What happened to this person while they were not looking, until they say "Got it".
+  const news = notices
+    .filter((notice) => !notice.seenAt)
+    .map((notice) => ({ ...notice, sentence: describeNotice(notice, nameOf, t) }))
+    .filter((notice) => notice.sentence !== null);
 
   // With several showers or machines, the tile speaks for all of them.
   const showers = on("shower") ? resources.filter((resource) => resource.kind === "shower" && resource.enabled) : [];
@@ -215,6 +225,36 @@ export default async function HomePage() {
         ) : null}
       </header>
 
+      {news.length > 0 ? (
+        <section aria-labelledby="news-heading" className="flex flex-col gap-2 rounded-3xl border-2 border-ink p-5" data-testid="notices">
+          <h2 id="news-heading" className="type-display text-3xl">
+            {t("Since you last looked")}
+          </h2>
+          <ul className="flex flex-col">
+            {news.map((notice) => {
+              const actor = notice.actorId ? people.get(notice.actorId) : undefined;
+              return (
+                <li key={notice.id} data-testid="notice" data-kind={notice.kind} className="flex items-start gap-3 border-b-2 border-ink/15 py-3">
+                  {actor ? <Avatar avatar={actor.avatar} colour={actor.colour} className="size-9 shrink-0" /> : null}
+                  <div className="flex min-w-0 flex-col">
+                    {notice.href ? (
+                      <Link href={notice.href} className={`rounded text-lg font-semibold break-words underline-offset-4 hover:underline ${ring}`}>
+                        {notice.sentence}
+                      </Link>
+                    ) : (
+                      <span className="text-lg font-semibold break-words">{notice.sentence}</span>
+                    )}
+                    <span className="text-ink-soft">{timeAgo(notice.createdAt, now, timeZone, t)}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <ActionButton align="start" action={noticesSeenAction.bind(null, news.map((notice) => notice.id))}>
+            {t("Got it")}
+          </ActionButton>
+        </section>
+      ) : null}
 
       {/* On a phone the order is what needs you first: to-do, money, the week, then the flat and the board. */}
       <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[1.7fr_1fr] lg:items-start lg:gap-10">

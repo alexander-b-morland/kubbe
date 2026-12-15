@@ -32,6 +32,8 @@ import { addDays, dayInZone, daysBetween, isDay } from "@/lib/time";
 
 export type DinnerState = (FormState & { saved?: boolean }) | undefined;
 
+const notYours = "That is for whoever planned this dinner, or an admin. Ask one of them.";
+
 const idSchema = z.uuid();
 const isId = (value: unknown): value is string => idSchema.safeParse(value).success;
 
@@ -59,7 +61,7 @@ export async function saveRulesAction(_previous: DinnerState, form: FormData): P
 
 /** Plan a dinner on one day, then go to it. */
 export async function addDinnerAction(_previous: DinnerState, form: FormData): Promise<DinnerState> {
-  const { user, household } = await requireExtra("dinner");
+  const { user, household, membership } = await requireExtra("dinner");
   const values = { day: String(form.get("day") ?? ""), time: String(form.get("time") ?? "") };
   const time = minutesOf(values.time);
   if (!isDay(values.day)) return { error: "Pick a day.", values };
@@ -69,17 +71,23 @@ export async function addDinnerAction(_previous: DinnerState, form: FormData): P
   if (ahead < 0) return { error: "That day has passed. Pick today or later.", values };
   if (ahead > 90) return { error: `Pick a day before ${addDays(today, 91)}.`, values };
 
-  const result = await addDinner(household.id, user.id, values.day, time, form.get("in") === "on");
+  const result = await addDinner(household.id, user.id, values.day, time, form.get("in") === "on", membership.role === "admin");
   if (result === "taken") return { error: "There is already a dinner that day. Open it from the list above.", values };
+  if (result === "called-off") {
+    return { error: "The dinner that day was called off. Whoever planned it, or an admin, can bring it back.", values };
+  }
   refresh();
   redirect(`/dinner/${result.id}`);
 }
 
+/** Call a dinner off, or bring it back: for whoever planned it, or an admin. */
 export async function cancelDinnerAction(dinnerId: string, cancelled: boolean): Promise<DinnerState> {
-  const { user, household } = await requireExtra("dinner");
-  if (isId(dinnerId)) await setCancelled(household.id, user.id, dinnerId, cancelled === true);
+  const { user, household, membership } = await requireExtra("dinner");
+  if (!isId(dinnerId)) return { error: "That dinner is gone." };
+  const result = await setCancelled(household.id, user.id, dinnerId, cancelled === true, membership.role === "admin");
   refresh();
-  return { saved: true };
+  if (result === "not-yours") return { error: notYours };
+  return result === "gone" ? { error: "That dinner is gone." } : { saved: true };
 }
 
 export async function goingAction(dinnerId: string, going: boolean): Promise<DinnerState> {
@@ -200,13 +208,13 @@ export async function voteAction(dishId: string, vote: boolean): Promise<DinnerS
   return { saved: true };
 }
 
-/** Settle on a dish, or open the vote again with no dish. */
+/** Settle on a dish, or open the vote again with no dish: for whoever planned the dinner, or an admin. */
 export async function chooseAction(dinnerId: string, dishId: string | null): Promise<DinnerState> {
-  const { user, household } = await requireExtra("dinner");
+  const { user, household, membership } = await requireExtra("dinner");
   if (!isId(dinnerId) || (dishId !== null && !isId(dishId))) return { error: "That dish is gone." };
-  const result = await chooseDish(household.id, user.id, dinnerId, dishId);
+  const result = await chooseDish(household.id, user.id, dinnerId, dishId, membership.role === "admin");
   refresh();
-  if (result === "not-in") return { error: "Say you're in first. Whoever is eating decides what is cooked." };
+  if (result === "not-yours") return { error: notYours };
   return result === "gone" ? { error: "That dish is gone." } : { saved: true };
 }
 
