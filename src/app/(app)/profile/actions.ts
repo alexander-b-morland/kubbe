@@ -42,7 +42,7 @@ export async function saveProfileAction(_previous: ProfileState, form: FormData)
     if (side === "a" || side === "b") answers[pickKey(pick.key)] = side;
   }
 
-  // The name goes through the auth library, so the copy of the session kept in the cookie is refreshed too.
+  // The name lives on the account, so it goes through the auth library.
   if (parsed.data.name !== user.name) {
     await auth.api.updateUser({ body: { name: parsed.data.name }, headers: await headers() });
   }

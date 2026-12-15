@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { signOut } from "@/app/(auth)/actions";
+import { signOut, signOutEverywhere } from "@/app/(auth)/actions";
 import { TabHeader } from "@/components/area/area-header";
 import { LanguageSwitch } from "@/components/language-switch";
 import { ActionButton } from "@/components/ui/action-button";
@@ -23,8 +23,7 @@ const link =
 export default async function ProfilePage() {
   const t = await getT();
   const { user, household, membership } = await requireHousehold();
-  // Read from the database, not the session: the session keeps a copy of the name that
-  // can be a few minutes old, which would show the old name right after saving a new one.
+  // Read from the database, with the avatar and the rest of the profile.
   const [profile, members] = await Promise.all([getHousemate(household.id, user.id), listMembers(household.id)]);
   const alone = members.length === 1;
   const admin = membership.role === "admin";
@@ -72,6 +71,16 @@ export default async function ProfilePage() {
             {t("Sign out")}
           </button>
         </form>
+        <div data-testid="sign-out-everywhere">
+          <ActionButton
+            look="link"
+            align="start"
+            confirm={t("Sign out on every phone and computer, this one too?")}
+            action={signOutEverywhere}
+          >
+            {t("Sign out everywhere")}
+          </ActionButton>
+        </div>
         <div data-testid="leave">
           <ActionButton
             look="link"
