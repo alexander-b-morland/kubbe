@@ -130,10 +130,10 @@ test("book the shower, with the rules holding between two roommates", async ({ b
   await expect(slot(loser, "10:00")).toContainText(winnerName);
   await loser.screenshot({ ...shot("s4-taken"), animations: "disabled" });
 
-  // --- The daily limit is three ---
-  for (const time of idaWon ? ["12:00"] : ["12:00", "15:00"]) await book(ida, time);
+  // --- The daily limit is two: a morning and an evening shower ---
+  if (!idaWon) await book(ida, "12:00");
   await expect(slot(ida, "18:00")).toHaveAttribute("data-state", "blocked");
-  await expect(ida.getByTestId("at-limit").filter({ visible: true })).toContainText("You've booked your 3 for this day");
+  await expect(ida.getByTestId("at-limit").filter({ visible: true })).toContainText("You've booked your 2 for this day");
 
   // --- Home tells Knut about his next slot ---
   await knut.getByTestId("back").filter({ visible: true }).click();

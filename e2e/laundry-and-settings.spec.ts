@@ -138,7 +138,8 @@ test("an admin sets the rules, then washes and dries", async ({ browser }) => {
   await openRules(ida);
   await second.locator("summary").click();
   await second.getByRole("button", { name: "Remove Shower 2", exact: true }).click();
-  await second.getByRole("button", { name: "Remove Shower 2 and its bookings?" }).click();
+  // Removing it says what goes with it.
+  await second.getByRole("button", { name: "Remove Shower 2 and cancel its 1 upcoming booking (Ida)?" }).click();
   await expect(ida.getByTestId("resource-shower")).toHaveCount(1);
   // The only one left of a kind cannot be removed, only switched off.
   await expect(shower.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
@@ -252,12 +253,29 @@ test("an admin sets the rules, then washes and dries", async ({ browser }) => {
   await knut.getByRole("region", { name: "What you use" }).getByRole("checkbox", { name: /^Shower/ }).check();
   await expect(knut.getByRole("region", { name: "What you use" }).getByRole("status")).toHaveText("Saved");
 
-  // Picking a time zone saves it, with no button.
+  // Picking a time zone needs no Save button. Ida's wash and dryer slots are booked, so it
+  // asks first, and saying no changes nothing. (The zone to start from is the machine's
+  // own, so the test picks one that differs from it and changes back afterwards.)
   const details = knut.getByRole("region", { name: "Name and time zone" });
-  await details.getByLabel("Time zone").selectOption("Europe/Oslo");
-  await expect(details.getByRole("status")).toHaveText("Saved");
-  await expect(details.getByLabel("Time zone")).toHaveValue("Europe/Oslo");
+  const zone = details.getByLabel("Time zone");
+  const home = await zone.inputValue();
+  const away = home === "Asia/Tokyo" ? "Europe/Oslo" : "Asia/Tokyo";
+  const awayName = away.replace("_", " ");
+  await zone.selectOption(away);
+  const question = details.getByTestId("confirm-change");
+  await expect(question).toContainText(`Change the time zone to ${awayName}?`);
+  await expect(question).toContainText("What has started or is over is left as it is.");
+  await knut.screenshot(shot("l4-time-zone-question"));
+  await question.getByRole("button", { name: "Keep as it is" }).click();
+  await expect(zone).toHaveValue(home);
   await expect(details.getByRole("button", { name: /^Save/ })).toHaveCount(0);
+  // Saying yes changes it, and back again the same way.
+  for (const next of [away, home]) {
+    await zone.selectOption(next);
+    await details.getByRole("button", { name: `Change to ${next.replace("_", " ")}` }).click();
+    await expect(zone).toHaveValue(next);
+    await expect(details.getByRole("status")).toContainText("Saved");
+  }
 
   // Replacing the code asks first, and the old link is dead afterwards.
   const replace = knut.getByTestId("replace-code");

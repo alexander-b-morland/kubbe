@@ -1,7 +1,10 @@
-import { and, count, eq, ne } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, asc, count, eq, gt, inArray, ne } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
-import { booking, household, membership, removalNotice, resource } from "@/db/schema";
-import { DEFAULT_RESOURCES } from "@/lib/booking/defaults";
+import { booking, happening, household, membership, removalNotice, resource, user } from "@/db/schema";
+import { noLongerFitting, planZoneChange, reanchor } from "@/lib/booking/changes";
+import { DEFAULT_BOOK_AHEAD_DAYS, DEFAULT_RESOURCES } from "@/lib/booking/defaults";
+import { kindRule, type KindRule } from "@/lib/booking/rules";
 import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { releaseDinnerDuties } from "@/lib/dinner/service";
 import { rememberLeaver } from "@/lib/expenses";
@@ -15,24 +18,109 @@ import { dayInZone, isTimeZone } from "@/lib/time";
 
 export const SLOT_LENGTHS = [10, 15, 20, 30, 45, 60, 90, 120, 180] as const;
 
+/** What one shower or machine has of its own. The cap and "two in a row" belong to the kind: see setKindRule. */
 export type ResourceSettings = {
   name: string;
   enabled: boolean;
   slotMinutes: number;
   opensAt: number;
   closesAt: number;
-  maxPerDay: number;
-  allowBackToBack: boolean;
   bookAheadDays: number;
 };
 
-export async function updateResource(householdId: string, resourceId: string, settings: ResourceSettings) {
-  const updated = await db
-    .update(resource)
-    .set(settings)
-    .where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)))
-    .returning({ id: resource.id });
-  return updated.length === 1;
+/**
+ * A booking an admin's change cancelled, or would cancel. Whoever tells people about
+ * it later needs who, which shower or machine, and when.
+ */
+export type CancelledBooking = { id: string; userId: string; name: string; resourceId: string; resourceName: string; start: Date };
+
+/** A short mark of exactly what a question was about, so the answer applies only to that. */
+function markOf(parts: readonly (string | number)[]): string {
+  return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 16);
+}
+
+/** Bookings of the household that have not ended, soonest first, with whose and of what. */
+async function bookingsNotEnded(tx: Pick<Transaction, "select">, householdId: string, now: Date, resourceId?: string) {
+  return tx
+    .select({
+      id: booking.id,
+      userId: booking.userId,
+      name: user.name,
+      resourceId: booking.resourceId,
+      resourceName: resource.name,
+      startsAt: booking.startsAt,
+      endsAt: booking.endsAt,
+      createdAt: booking.createdAt,
+    })
+    .from(booking)
+    .innerJoin(resource, eq(booking.resourceId, resource.id))
+    .innerJoin(user, eq(booking.userId, user.id))
+    .where(and(eq(booking.householdId, householdId), gt(booking.endsAt, now), resourceId ? eq(booking.resourceId, resourceId) : undefined))
+    .orderBy(asc(booking.startsAt), asc(booking.id));
+}
+
+type NotEnded = Awaited<ReturnType<typeof bookingsNotEnded>>[number];
+const asCancelled = (row: NotEnded): CancelledBooking => ({
+  id: row.id,
+  userId: row.userId,
+  name: row.name,
+  resourceId: row.resourceId,
+  resourceName: row.resourceName,
+  start: row.startsAt,
+});
+
+/** For the rules screen: each shower's and machine's bookings that have not ended. */
+export async function listBookingsNotEnded(householdId: string, now: Date): Promise<CancelledBooking[]> {
+  return (await bookingsNotEnded(db, householdId, now)).map(asCancelled);
+}
+
+export type ResourceChange =
+  | { status: "gone" }
+  /** Saved. `cancelled` are the bookings that went with it. */
+  | { status: "saved"; cancelled: CancelledBooking[] }
+  /** Not saved: these bookings would be cancelled, and the admin has not agreed to exactly that. */
+  | { status: "ask"; cancelled: CancelledBooking[]; mark: string; reason: "off" | "length" | "hours" };
+
+/**
+ * Change one shower or machine. Bookings still to come that are no longer a slot (off
+ * the new grid, outside the new hours, the wrong length), or all of them when it is
+ * switched off, are cancelled in the same step. That only happens when `agreed` is the
+ * mark of exactly those bookings, which the admin gets by being asked first; otherwise
+ * nothing is saved and the answer says what to ask. A booking that has started stays.
+ */
+export async function updateResource(
+  householdId: string,
+  resourceId: string,
+  settings: ResourceSettings,
+  agreed?: string,
+  now: Date = new Date(),
+): Promise<ResourceChange> {
+  return db.transaction(async (tx): Promise<ResourceChange> => {
+    const locked = await lockHousehold(tx, householdId);
+    if (!locked) return { status: "gone" };
+    const [found] = await tx.select().from(resource).where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)));
+    if (!found) return { status: "gone" };
+
+    const notEnded = await bookingsNotEnded(tx, householdId, now, resourceId);
+    const misfits = settings.enabled
+      ? noLongerFitting(notEnded, settings, locked.timeZone, now)
+      : notEnded.filter((row) => row.startsAt.getTime() > now.getTime());
+    const cancelled = misfits.map(asCancelled);
+    if (cancelled.length > 0) {
+      const mark = markOf(cancelled.map((row) => row.id));
+      if (agreed !== mark) {
+        const reason = !settings.enabled ? "off" : settings.slotMinutes !== found.slotMinutes ? "length" : "hours";
+        return { status: "ask", cancelled, mark, reason };
+      }
+      await tx.delete(booking).where(and(eq(booking.householdId, householdId), inArray(booking.id, cancelled.map((row) => row.id))));
+    }
+    const { name, enabled, slotMinutes, opensAt, closesAt, bookAheadDays } = settings;
+    await tx
+      .update(resource)
+      .set({ name, enabled, slotMinutes, opensAt, closesAt, bookAheadDays })
+      .where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)));
+    return { status: "saved", cancelled };
+  });
 }
 
 export const MAX_PER_KIND = 6;
@@ -40,8 +128,26 @@ export const MAX_PER_KIND = 6;
 type Kind = (typeof DEFAULT_RESOURCES)[number]["kind"];
 
 /**
- * Add another shower, washing machine or dryer. It starts with the same rules as the
- * one the household already has of that kind, since those were set on purpose.
+ * The daily cap and "two in a row" for all showers (or all washers, or all dryers).
+ * It is one rule per kind, written to every one of the kind. Nothing is cancelled:
+ * a lower cap only stops new bookings.
+ */
+export async function setKindRule(householdId: string, kind: Kind, rule: KindRule): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    if (!(await lockHousehold(tx, householdId))) return false;
+    const updated = await tx
+      .update(resource)
+      .set({ maxPerDay: rule.maxPerDay, allowBackToBack: rule.allowBackToBack })
+      .where(and(eq(resource.householdId, householdId), eq(resource.kind, kind)))
+      .returning({ id: resource.id });
+    return updated.length > 0;
+  });
+}
+
+/**
+ * Add another shower, washing machine or dryer. It starts with the slot length and hours
+ * of the one the household already has of that kind, since those were set on purpose,
+ * and it comes under the kind's one rule for the daily cap and "two in a row".
  */
 export async function addResource(householdId: string, kind: Kind): Promise<"ok" | "full"> {
   return db.transaction(async (tx) => {
@@ -64,42 +170,43 @@ export async function addResource(householdId: string, kind: Kind): Promise<"ok"
       householdId,
       name: existing.length === 0 ? defaults.name : `${defaults.name} ${number}`,
       enabled: true,
-      allowBackToBack: false,
-      bookAheadDays: 7,
-      ...(like
-        ? {
-            slotMinutes: like.slotMinutes,
-            opensAt: like.opensAt,
-            closesAt: like.closesAt,
-            maxPerDay: like.maxPerDay,
-            allowBackToBack: like.allowBackToBack,
-            bookAheadDays: like.bookAheadDays,
-          }
-        : {}),
+      bookAheadDays: DEFAULT_BOOK_AHEAD_DAYS,
+      ...(like ? { slotMinutes: like.slotMinutes, opensAt: like.opensAt, closesAt: like.closesAt, bookAheadDays: like.bookAheadDays } : {}),
+      ...(kindRule(existing, kind) ?? {}),
     });
     return "ok";
   });
 }
 
+export type ResourceRemoval =
+  | { status: "last" | "gone" }
+  /** Not removed: it does not have the number of bookings the admin was told. */
+  | { status: "changed" }
+  | { status: "removed"; cancelled: CancelledBooking[] };
+
 /**
  * Remove a shower, washing machine or dryer, and its bookings with it. The last one
- * of a kind stays, so there is always something to switch on or off.
+ * of a kind stays, so there is always something to switch on or off. `expected` is how
+ * many bookings not yet over the admin was told would go: with another number, nothing
+ * is removed.
  */
-export async function removeResource(householdId: string, resourceId: string): Promise<"ok" | "last" | "gone"> {
-  return db.transaction(async (tx) => {
+export async function removeResource(householdId: string, resourceId: string, expected: number, now: Date = new Date()): Promise<ResourceRemoval> {
+  return db.transaction(async (tx): Promise<ResourceRemoval> => {
     await lockHousehold(tx, householdId);
     const [found] = await tx
       .select({ kind: resource.kind })
       .from(resource)
       .where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)));
-    if (!found) return "gone";
+    if (!found) return { status: "gone" };
     const [same] = await tx
       .select({ total: count() })
       .from(resource)
       .where(and(eq(resource.householdId, householdId), eq(resource.kind, found.kind)));
-    if (same.total <= 1) return "last";
+    if (same.total <= 1) return { status: "last" };
+    const cancelled = (await bookingsNotEnded(tx, householdId, now, resourceId)).map(asCancelled);
+    if (cancelled.length !== expected) return { status: "changed" };
     await tx.delete(resource).where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)));
-    return "ok";
+    return { status: "removed", cancelled };
   });
 }
 
@@ -261,8 +368,60 @@ export async function setExtras(householdId: string, extras: string[]) {
   await db.update(household).set({ extras }).where(eq(household.id, householdId));
 }
 
-export async function setTimeZone(householdId: string, timeZone: string) {
-  if (!isTimeZone(timeZone)) return false;
-  await db.update(household).set({ timeZone }).where(eq(household.id, householdId));
-  return true;
+export type ZoneChange =
+  | { status: "unknown" }
+  /** Saved. `kept` bookings and `happenings` moved to the same time of day in the new zone. */
+  | { status: "saved"; kept: number; happenings: number; cancelled: CancelledBooking[] }
+  | { status: "ask"; kept: number; happenings: number; cancelled: CancelledBooking[]; mark: string };
+
+/**
+ * Change the household's time zone. A change means it was set up with the wrong one, so
+ * what is still to come keeps its time on the clock: a 07:00 shower stays a 07:00 shower
+ * and a 19:00 happening stays at 19:00, as a dinner (stored as a day and a time) does
+ * anyway. Bookings that cannot be kept are cancelled (see planZoneChange). What has
+ * started or is over is left alone.
+ *
+ * When anything is affected, nothing is saved unless `agreed` is the mark of exactly
+ * this outcome, which the admin gets by being asked first.
+ */
+export async function setTimeZone(householdId: string, timeZone: string, agreed?: string, now: Date = new Date()): Promise<ZoneChange> {
+  if (!isTimeZone(timeZone)) return { status: "unknown" };
+  return db.transaction(async (tx): Promise<ZoneChange> => {
+    const locked = await lockHousehold(tx, householdId);
+    if (!locked) return { status: "unknown" };
+    if (locked.timeZone === timeZone) return { status: "saved", kept: 0, happenings: 0, cancelled: [] };
+
+    const notEnded = await bookingsNotEnded(tx, householdId, now);
+    const plan = planZoneChange(notEnded, locked.timeZone, timeZone, now);
+    const ahead = await tx
+      .select({ id: happening.id, startsAt: happening.startsAt })
+      .from(happening)
+      .where(and(eq(happening.householdId, householdId), gt(happening.startsAt, now)))
+      .orderBy(asc(happening.startsAt), asc(happening.id));
+    const cancelled = plan.cancelled.map(asCancelled);
+    const outcome = { kept: plan.moved.length, happenings: ahead.length, cancelled };
+
+    if (plan.moved.length + cancelled.length + ahead.length > 0) {
+      const mark = markOf([timeZone, "kept", ...plan.moved.map((row) => row.id), "cancelled", ...cancelled.map((row) => row.id), "happenings", ...ahead.map((row) => row.id)]);
+      if (agreed !== mark) return { status: "ask", ...outcome, mark };
+    }
+
+    // Taken out and put back rather than updated one by one: on the way from one zone to
+    // the other, a booking would pass over its neighbours, and the database refuses overlaps.
+    const touched = [...plan.moved, ...plan.cancelled].map((row) => row.id);
+    if (touched.length > 0) await tx.delete(booking).where(and(eq(booking.householdId, householdId), inArray(booking.id, touched)));
+    if (plan.moved.length > 0) {
+      await tx.insert(booking).values(
+        plan.moved.map((row) => ({ id: row.id, resourceId: row.resourceId, householdId, userId: row.userId, startsAt: row.startsAt, endsAt: row.endsAt, createdAt: row.createdAt })),
+      );
+    }
+    for (const row of ahead) {
+      await tx
+        .update(happening)
+        .set({ startsAt: reanchor(row.startsAt, locked.timeZone, timeZone).instant })
+        .where(and(eq(happening.id, row.id), eq(happening.householdId, householdId)));
+    }
+    await tx.update(household).set({ timeZone }).where(eq(household.id, householdId));
+    return { status: "saved", ...outcome };
+  });
 }

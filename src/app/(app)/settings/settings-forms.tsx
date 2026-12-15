@@ -1,11 +1,11 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { Field, selectLook } from "@/components/ui/form";
 import { SavableForm } from "@/components/ui/savable-form";
 import { clockLabel, describeSlotLength } from "@/lib/booking/status";
-import type { SettingsState } from "./actions";
+import type { ConfirmChange, SettingsState } from "./actions";
 import { useT } from "@/lib/i18n/client";
 
 type Action = (previous: SettingsState, form: FormData) => Promise<SettingsState>;
@@ -21,6 +21,51 @@ function Chevron() {
   );
 }
 
+const questionButton =
+  "min-h-11 rounded-full border-2 px-4 py-1.5 text-left text-sm font-bold outline-none transition-transform focus-visible:ring-4 focus-visible:ring-fjord focus-visible:ring-offset-2 focus-visible:ring-offset-paper active:scale-[0.97]";
+
+/**
+ * The question a change that cancels or moves bookings asks before it is saved. It is a
+ * form of its own, holding what was sent the first time, so pressing yes sends exactly
+ * that again together with the mark of what was asked.
+ */
+function Question({ confirm, action, pending, onKeep }: { confirm: ConfirmChange; action: (form: FormData) => void; pending: boolean; onKeep: () => void }) {
+  const t = useT();
+  const text = useRef<HTMLParagraphElement>(null);
+  // Put the keyboard and screen reader on the question when it appears.
+  useEffect(() => {
+    text.current?.focus();
+  }, [confirm.mark]);
+  return (
+    <form action={action} className="flex flex-col gap-3 rounded-2xl border-2 border-barn p-4" data-testid="confirm-change">
+      {Object.entries(confirm.values).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <input type="hidden" name="agreed" value={confirm.mark} />
+      <p ref={text} tabIndex={-1} role="alert" className="font-semibold outline-none">
+        {confirm.message}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={onKeep} className={`${questionButton} border-ink`}>
+          {t("Keep as it is")}
+        </button>
+        <button type="submit" aria-disabled={pending} className={`${questionButton} border-barn bg-barn text-paper ${pending ? "opacity-70" : ""}`}>
+          {pending ? t("Working…") : confirm.button}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** A settings action, and the question it last came back with, until that is answered. */
+function useAsking(action: Action) {
+  const [state, formAction, pending] = useActionState(action, undefined);
+  // Each answer from the server is a new object: a new one opens its question again.
+  const [answered, setAnswered] = useState<SettingsState>(undefined);
+  const asking = state?.confirm && answered !== state ? state.confirm : undefined;
+  return { state, formAction, pending, asking, keep: () => setAnswered(state) };
+}
+
 export type ResourceFormValues = {
   id: string;
   kind: "shower" | "washer" | "dryer";
@@ -29,8 +74,6 @@ export type ResourceFormValues = {
   slotMinutes: number;
   opensAt: number;
   closesAt: number;
-  maxPerDay: number;
-  allowBackToBack: boolean;
   bookAheadDays: number;
 };
 
@@ -40,20 +83,20 @@ export function ResourceForm({
   action,
   remove,
   open = false,
-  shared,
 }: {
   resource: ResourceFormValues;
-  /** "showers", when there are several: the daily limit counts across all of them. */
-  shared?: string;
   slotLengths: readonly number[];
   action: Action;
-  /** Present only when there is another of the same kind, so this one may go. */
-  remove?: () => Promise<SettingsState>;
+  /**
+   * Present only when there is another of the same kind, so this one may go. The question
+   * says what removing it will do, with how many bookings go with it.
+   */
+  remove?: { action: () => Promise<SettingsState>; question: string };
   /** Start unfolded, for the one someone came here to change. */
   open?: boolean;
 }) {
   const t = useT();
-  const [state, formAction] = useActionState(action, undefined);
+  const { state, formAction, pending, asking, keep } = useAsking(action);
   const summary = resource.enabled
     ? t`${describeSlotLength(resource.slotMinutes, t)} slots, ${clockLabel(resource.opensAt)} to ${clockLabel(resource.closesAt)}`
     : t("Switched off");
@@ -68,6 +111,9 @@ export function ResourceForm({
         <Chevron />
       </summary>
       <div className="pb-6">
+        {asking ? (
+          <Question confirm={asking} action={formAction} pending={pending} onKeep={keep} />
+        ) : (
         <SavableForm action={formAction} state={state} resetKey={JSON.stringify(resource)} variant="primary">
           <Field label={t("Name")} name="name" defaultValue={resource.name} maxLength={30} />
           <label className="flex flex-col gap-1">
@@ -75,14 +121,14 @@ export function ResourceForm({
               <input type="checkbox" name="enabled" defaultChecked={resource.enabled} className="size-6 accent-ink" />
               {t("Can be booked")}
             </span>
-            <span className="text-sm text-ink-soft">{t("Untick if your home doesn't have one, or it is broken. Nobody can book it then.")}</span>
+            <span className="text-sm text-ink-soft">{t("Untick if your home doesn't have one, or it is broken. Nobody can book it then, and its upcoming bookings are cancelled.")}</span>
           </label>
           <label className="flex flex-col gap-1.5">
             <span className="text-sm font-semibold">{t("Slot length")}</span>
             <select name="slotMinutes" defaultValue={resource.slotMinutes} className={selectLook}>
               {slotLengths.map((minutes) => (
                 <option key={minutes} value={minutes}>
-                  {minutes < 60 ? t`${minutes} minutes` : `${minutes / 60} ${minutes === 60 ? "hour" : "hours"}`}
+                  {minutes < 60 ? t`${minutes} minutes` : minutes === 60 ? t("1 hour") : t`${minutes / 60} hours`}
                 </option>
               ))}
             </select>
@@ -105,16 +151,7 @@ export function ResourceForm({
               </select>
             </label>
           </div>
-          <Field
-            label={t("Slots per person a day")}
-            hint={shared ? t`Counted across all your ${shared}, not for each.` : undefined}
-            name="maxPerDay"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={12}
-            defaultValue={resource.maxPerDay}
-          />
+          <p className="text-sm text-ink-soft">{t("Upcoming bookings that no longer fit a new slot length or new hours are cancelled. You are told how many first.")}</p>
           <Field
             label={t("Book up to this many days ahead")}
             hint={t("0 means today only.")}
@@ -125,25 +162,44 @@ export function ResourceForm({
             max={30}
             defaultValue={resource.bookAheadDays}
           />
-          <label className="flex items-center gap-3 text-lg font-semibold">
-            <input type="checkbox" name="allowBackToBack" defaultChecked={resource.allowBackToBack} className="size-6 accent-ink" />
-            {t("Allow two slots in a row")}
-          </label>
         </SavableForm>
-        {remove ? (
+        )}
+        {remove && !asking ? (
           <div className="pt-4">
-            <ActionButton
-              align="start"
-              label={t`Remove ${resource.name}`}
-              confirm={t`Remove ${resource.name} and its bookings?`}
-              action={remove}
-            >
+            <ActionButton align="start" label={t`Remove ${resource.name}`} confirm={remove.question} action={remove.action}>
               {t("Remove")}
             </ActionButton>
           </div>
         ) : null}
       </div>
     </details>
+  );
+}
+
+/** The daily cap and "two in a row": one rule for every shower (or washer, or dryer) there is. */
+export function KindRuleForm({ kind, rule, scope, action }: { kind: string; rule: { maxPerDay: number; allowBackToBack: boolean }; scope: string; action: Action }) {
+  const t = useT();
+  const [state, formAction] = useActionState(action, undefined);
+  return (
+    <div className="flex flex-col gap-3 rounded-2xl border-2 border-ink/15 p-4" data-testid={`rule-${kind}`}>
+      <p className="font-bold">{scope}</p>
+      <SavableForm action={formAction} state={state} resetKey={JSON.stringify(rule)} variant="primary">
+        <Field
+          label={t("Slots per person a day")}
+          hint={t("Lowering it cancels nothing: bookings already made stay.")}
+          name="maxPerDay"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={12}
+          defaultValue={rule.maxPerDay}
+        />
+        <label className="flex items-center gap-3 text-lg font-semibold">
+          <input type="checkbox" name="allowBackToBack" defaultChecked={rule.allowBackToBack} className="size-6 accent-ink" />
+          {t("Allow two slots in a row")}
+        </label>
+      </SavableForm>
+    </div>
   );
 }
 
@@ -159,9 +215,10 @@ export function RenameForm({ name, action }: { name: string; action: Action }) {
 
 export function TimeZoneForm({ timeZone, zones, action }: { timeZone: string; zones: readonly string[]; action: Action }) {
   const t = useT();
-  const [state, formAction] = useActionState(action, undefined);
+  const { state, formAction, pending, asking, keep } = useAsking(action);
+  if (asking) return <Question confirm={asking} action={formAction} pending={pending} onKeep={keep} />;
   return (
-    // One choice, so picking it saves it.
+    // One choice, so picking it is enough: it saves, or asks first when bookings or happenings are affected.
     <SavableForm action={formAction} state={state} resetKey={timeZone} autoSave>
       <label className="flex flex-col gap-1.5">
         <span className="text-sm font-semibold">{t("Time zone")}</span>
@@ -172,7 +229,9 @@ export function TimeZoneForm({ timeZone, zones, action }: { timeZone: string; zo
             </option>
           ))}
         </select>
-        <span className="text-sm text-ink-soft">{t("Slot times are shown in this zone for everyone. Picking one saves it.")}</span>
+        <span className="text-sm text-ink-soft">
+          {t("Times are shown in this zone for everyone. Changing it keeps upcoming bookings and happenings at the same time of day, and asks first.")}
+        </span>
       </label>
     </SavableForm>
   );

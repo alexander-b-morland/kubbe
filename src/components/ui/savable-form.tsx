@@ -8,7 +8,7 @@ type Props = {
   /** The form action from `useActionState`. */
   action: (form: FormData) => void;
   /** What the last save returned. */
-  state: { error?: string; saved?: boolean } | undefined;
+  state: { error?: string; saved?: boolean; message?: string } | undefined;
   /**
    * Changes whenever the stored values change. The form is then built again, so it
    * shows what is stored and counts as untouched.
@@ -64,7 +64,7 @@ function Fields({ action, state, children, saveLabel, variant = "secondary", aut
     >
       {children}
       <FormError message={state?.error} />
-      <Saved show={state?.saved && !changed} />
+      <Saved show={state?.saved && !changed}>{state?.message}</Saved>
       {changed && !autoSave ? (
         sticky ? (
           // Above the navigation bar on a phone, at the foot of the window on a laptop.

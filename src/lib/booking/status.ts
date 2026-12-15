@@ -74,3 +74,13 @@ export function describeNowAcross(lines: readonly string[], t: Translate = en): 
   if (lines.every((line) => line === lines[0])) return lines[0];
   return t("All taken right now");
 }
+
+/**
+ * Why a slot straight before or after one of your own is closed to you. When your slot
+ * is on another shower or machine, say which: the sheet being looked at does not show it.
+ */
+export function describeGap(neighbour: { startsAt: Date; elsewhere?: string }, timeZone: string, t: Translate = en): string {
+  return neighbour.elsewhere
+    ? t`Leave a gap next to your ${clockTime(neighbour.startsAt, timeZone)} in ${neighbour.elsewhere}`
+    : t("Leave a gap next to your slot");
+}
