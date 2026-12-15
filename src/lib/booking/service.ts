@@ -201,6 +201,20 @@ export async function bookSlot(input: {
   }
 }
 
+/**
+ * What a booking is a booking of: the kind decides which area it belongs to, and
+ * whether the thing is still switched on. Only inside this household.
+ */
+export async function findBookingResource(householdId: string, bookingId: string) {
+  const [found] = await db
+    .select({ kind: resource.kind, enabled: resource.enabled, userId: booking.userId })
+    .from(booking)
+    .innerJoin(resource, eq(booking.resourceId, resource.id))
+    .where(and(eq(booking.id, bookingId), eq(booking.householdId, householdId), eq(resource.householdId, householdId)))
+    .limit(1);
+  return found ?? null;
+}
+
 /** Cancel your own booking, as long as it has not ended. */
 export async function cancelBooking(input: {
   userId: string;
