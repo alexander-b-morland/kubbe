@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeDinnerDay, describeRuleDays, minutesOf, missingDinnerDays, parseIngredients, rankDishes, weekdayOf } from "./plan";
+import { describeDinnerDay, describeRuleDays, minutesOf, missingDinnerDays, parseIngredients, rankDishes, weekdayOf, inChargeOfDinner } from "./plan";
 
 describe("weekdayOf", () => {
   it("counts Monday as 1 and Sunday as 7", () => {
@@ -86,5 +86,25 @@ describe("wording", () => {
     expect(describeDinnerDay("2026-11-16", "2026-11-16")).toBe("Today");
     expect(describeDinnerDay("2026-11-17", "2026-11-16")).toBe("Tomorrow");
     expect(describeDinnerDay("2026-11-19", "2026-11-16")).toBe("Thursday 19 Nov");
+  });
+});
+
+describe("inChargeOfDinner", () => {
+  it("is whoever planned it, or an admin", () => {
+    const dinner = { plannedBy: "kari", cookId: "ola" };
+    expect(inChargeOfDinner(dinner, "kari", false)).toBe(true);
+    expect(inChargeOfDinner(dinner, "nora", true)).toBe(true);
+    expect(inChargeOfDinner(dinner, "nora", false)).toBe(false);
+  });
+
+  it("does not hand a planned dinner to whoever cooks it", () => {
+    expect(inChargeOfDinner({ plannedBy: "kari", cookId: "ola" }, "ola", false)).toBe(false);
+  });
+
+  it("lets the cook stand in when nobody planned it, as on a fixed dinner day", () => {
+    expect(inChargeOfDinner({ plannedBy: null, cookId: "ola" }, "ola", false)).toBe(true);
+    expect(inChargeOfDinner({ plannedBy: null, cookId: "ola" }, "nora", false)).toBe(false);
+    expect(inChargeOfDinner({ plannedBy: null, cookId: null }, "nora", false)).toBe(false);
+    expect(inChargeOfDinner({ plannedBy: null, cookId: null }, "nora", true)).toBe(true);
   });
 });

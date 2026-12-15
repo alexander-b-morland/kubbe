@@ -8,7 +8,7 @@ import { ActionButton } from "@/components/ui/action-button";
 import { isFresh, Struck } from "@/components/ui/strike";
 import { clockLabel } from "@/lib/booking/status";
 import { ruledOut } from "@/lib/dinner/cookbook";
-import { describeDinnerDay, rankDishes } from "@/lib/dinner/plan";
+import { describeDinnerDay, inChargeOfDinner, rankDishes } from "@/lib/dinner/plan";
 import { avoidsOfThoseComing, getDinner, type DinnerDetail } from "@/lib/dinner/service";
 import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
@@ -89,13 +89,37 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
   const nameOf = (userId: string | null) => (userId ? person.get(userId)?.name : undefined) ?? t("Someone");
   const who = (userId: string | null) => (userId === user.id ? t("You") : nameOf(userId));
 
+  const admin = membership.role === "admin";
+  // Whoever planned the dinner, or an admin, calls it off and decides the dish. The server checks the same.
+  const inCharge = inChargeOfDinner(dinner, user.id, admin);
+  const planner = dinner.plannedBy ? person.get(dinner.plannedBy) : undefined;
+  const cook = dinner.cookId ? person.get(dinner.cookId) : undefined;
+  const whoDecides = inCharge
+    ? null
+    : planner
+      ? t`${planner.name} planned this dinner. ${planner.name} or an admin decides the dish and can call it off.`
+      : cook
+        ? t`${cook.name} is cooking. ${cook.name} or an admin decides the dish and can call it off.`
+        : t("Nobody planned this one: it comes from a fixed dinner day. Whoever says they will cook, or an admin, decides the dish and can call it off.");
+
   if (dinner.cancelled) {
     return (
       <AreaPage area="dinner" eyebrow={when} back={BACK} title={t("Called off")}>
+        {dinner.cancelledBy ? (
+          <p className="text-lg font-semibold" data-testid="called-off-by">
+            {dinner.cancelledBy === user.id ? t("Called off by you.") : t`Called off by ${nameOf(dinner.cancelledBy)}.`}
+          </p>
+        ) : null}
         <p className="text-lg">{t("Nobody is cooking this one. What was on it is kept, in case it is back on.")}</p>
-        <ActionButton look="filled" align="start" action={cancelDinnerAction.bind(null, dinner.id, false)}>
-          {t("Bring it back")}
-        </ActionButton>
+        {inCharge ? (
+          <ActionButton look="filled" align="start" action={cancelDinnerAction.bind(null, dinner.id, false)}>
+            {t("Bring it back")}
+          </ActionButton>
+        ) : (
+          <p className="text-ink-soft" data-testid="who-decides">
+            {planner ? t`${planner.name} or an admin can bring it back.` : t("An admin can bring it back.")}
+          </p>
+        )}
       </AreaPage>
     );
   }
@@ -106,7 +130,6 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
   const mine = dinner.going.includes(user.id) ? "in" : dinner.notGoing.includes(user.id) ? "out" : "unanswered";
   const chosen = dinner.dishes.find((dish) => dish.id === dinner.chosenDishId);
   const ideas = rankDishes(dinner.dishes);
-  const admin = membership.role === "admin";
   const toBuy = chosen ? chosen.ingredients.filter((ingredient) => !ingredient.atHome && !ingredient.boughtAt) : [];
   const untaken = toBuy.filter((ingredient) => !ingredient.claimedBy).length;
   // What those eating, and whoever is looking, do not eat: shown to the cook, and used for the offers.
@@ -143,7 +166,7 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
         <p className="text-ink-soft">
           {dinner.decidedBy ? t`${who(dinner.decidedBy)} decided on ${chosen.title}.` : t`Decided on ${chosen.title}.`}
         </p>
-        {mine === "in" ? (
+        {inCharge ? (
           <ActionButton
             look="link"
             align="start"
@@ -164,7 +187,7 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
         <p className="text-ink-soft">
           {ideas.length === 0
             ? t("Suggest a dish below, or get a few ideas. Everyone can vote.")
-            : t("Vote for everything you would eat. When you agree, someone who is in presses Decide: that sets the dish and puts what it needs on the shopping list.")}
+            : t("Vote for everything you would eat. When you agree, whoever planned the dinner presses Decide: that sets the dish and puts what it needs on the shopping list.")}
         </p>
       </div>
       {ideas.length > 0 ? (
@@ -202,7 +225,7 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
                       {t("Vote")}
                     </ActionButton>
                   )}
-                  {mine === "in" ? (
+                  {inCharge ? (
                     <ActionButton align="start" label={t`Decide on ${dish.title}`} action={chooseAction.bind(null, dinner.id, dish.id)}>
                       {t("Decide on this")}
                     </ActionButton>
@@ -220,7 +243,7 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
           })}
         </ul>
       ) : null}
-      {mine !== "in" && ideas.length > 0 ? <p className="text-sm text-ink-soft">{t("Say you're in to decide what is cooked.")}</p> : null}
+      {whoDecides && ideas.length > 0 ? <p className="text-sm text-ink-soft" data-testid="who-decides">{whoDecides}</p> : null}
       <div className="flex flex-col gap-4 rounded-3xl bg-salmon/25 p-5">
         <DishForm dinnerId={dinner.id} ruledOut={cannotHave} />
       </div>
@@ -323,14 +346,18 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
         </ul>
       </section>
 
-      <ActionButton
-        look="link"
-        align="start"
-        confirm={chosen ? t("Call off this dinner? What is not bought yet leaves the shopping list.") : t("Call off this dinner?")}
-        action={cancelDinnerAction.bind(null, dinner.id, true)}
-      >
-        {t("Call off this dinner")}
-      </ActionButton>
+      {inCharge ? (
+        <ActionButton
+          look="link"
+          align="start"
+          confirm={chosen ? t("Call off this dinner? What is not bought yet leaves the shopping list.") : t("Call off this dinner?")}
+          action={cancelDinnerAction.bind(null, dinner.id, true)}
+        >
+          {t("Call off this dinner")}
+        </ActionButton>
+      ) : chosen || ideas.length === 0 ? (
+        <p className="text-sm text-ink-soft" data-testid="who-decides">{whoDecides}</p>
+      ) : null}
     </AreaPage>
   );
 }

@@ -14,6 +14,20 @@ export const WEEKDAYS = [m("Monday"), m("Tuesday"), m("Wednesday"), m("Thursday"
 
 export type DinnerRule = { weekday: number; time: number };
 
+/**
+ * Whether someone is in charge of a dinner: may call it off or bring it back, decide the
+ * dish, and open the vote again. That is whoever planned it, or an admin.
+ *
+ * A dinner that comes from a fixed dinner day has no planner (nor has one from before
+ * planners were kept, or one whose planner moved out). Whoever has said they will cook
+ * it stands in, so such a dinner is not stuck waiting for an admin.
+ */
+export function inChargeOfDinner(dinner: { plannedBy: string | null; cookId: string | null }, userId: string, isAdmin: boolean): boolean {
+  if (isAdmin) return true;
+  if (dinner.plannedBy !== null) return dinner.plannedBy === userId;
+  return dinner.cookId === userId;
+}
+
 /** 1 is Monday, 7 is Sunday, for a calendar date. */
 export function weekdayOf(day: string): number {
   return new Date(`${day}T12:00:00Z`).getUTCDay() || 7;

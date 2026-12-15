@@ -4,7 +4,7 @@ import { AreaPage } from "@/components/area/area-header";
 import { Faces, Person } from "@/components/avatar/person";
 import { ActionButton } from "@/components/ui/action-button";
 import { clockLabel } from "@/lib/booking/status";
-import { describeDinnerDay, describeRuleDays, LOOK_AHEAD_DAYS } from "@/lib/dinner/plan";
+import { describeDinnerDay, describeRuleDays, inChargeOfDinner, LOOK_AHEAD_DAYS } from "@/lib/dinner/plan";
 import { listRules, listUpcomingDinners } from "@/lib/dinner/service";
 import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
@@ -55,7 +55,7 @@ export default async function DinnersPage({ searchParams }: PageProps<"/dinner">
         {admin ? (
           <>
             <p className="text-ink-soft">
-              {t`Days that always have a dinner. They show up here ${LOOK_AHEAD_DAYS} days ahead, everyone answers for themselves, and anyone can call one off.`}
+              {t`Days that always have a dinner. They show up here ${LOOK_AHEAD_DAYS} days ahead, everyone answers for themselves, and whoever cooks, or an admin, can call one off.`}
             </p>
             <RulesForm weekdays={rules.map((rule) => rule.weekday)} time={ruleTime} />
           </>
@@ -86,10 +86,18 @@ export default async function DinnersPage({ searchParams }: PageProps<"/dinner">
             if (dinner.cancelled) {
               return (
                 <li key={dinner.id} data-testid="dinner" data-state="off" className="flex flex-wrap items-center justify-between gap-3 px-5 py-2">
-                  <span className="text-ink-soft">{t`${when}. Called off.`}</span>
-                  <ActionButton look="link" label={t`Bring back dinner, ${when}`} action={cancelDinnerAction.bind(null, dinner.id, false)}>
-                    {t("Bring it back")}
-                  </ActionButton>
+                  <span className="text-ink-soft">
+                    {dinner.cancelledBy
+                      ? dinner.cancelledBy === user.id
+                        ? t`${when}. Called off by you.`
+                        : t`${when}. Called off by ${person.get(dinner.cancelledBy)?.name ?? t("someone who moved out")}.`
+                      : t`${when}. Called off.`}
+                  </span>
+                  {inChargeOfDinner(dinner, user.id, admin) ? (
+                    <ActionButton look="link" label={t`Bring back dinner, ${when}`} action={cancelDinnerAction.bind(null, dinner.id, false)}>
+                      {t("Bring it back")}
+                    </ActionButton>
+                  ) : null}
                 </li>
               );
             }
