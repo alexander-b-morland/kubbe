@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeDinnerDay, describeRuleDays, minutesOf, missingDinnerDays, parseIngredients, rankDishes, weekdayOf, inChargeOfDinner } from "./plan";
+import { dinnerHasStarted, describeDinnerDay, describeRuleDays, minutesOf, missingDinnerDays, parseIngredients, rankDishes, weekdayOf, inChargeOfDinner } from "./plan";
 
 describe("weekdayOf", () => {
   it("counts Monday as 1 and Sunday as 7", () => {
@@ -106,5 +106,34 @@ describe("inChargeOfDinner", () => {
     expect(inChargeOfDinner({ plannedBy: null, cookId: "ola" }, "nora", false)).toBe(false);
     expect(inChargeOfDinner({ plannedBy: null, cookId: null }, "nora", false)).toBe(false);
     expect(inChargeOfDinner({ plannedBy: null, cookId: null }, "nora", true)).toBe(true);
+  });
+});
+
+describe("dinnerHasStarted", () => {
+  const today = "2026-11-19";
+  const dinner = (day: string, time: number) => ({ day, time });
+
+  it("has started when the day has passed", () => {
+    expect(dinnerHasStarted(dinner("2026-11-18", 1200), today, 60)).toBe(true);
+  });
+
+  it("has started today once its time has come", () => {
+    expect(dinnerHasStarted(dinner(today, 1080), today, 1080)).toBe(true);
+    expect(dinnerHasStarted(dinner(today, 1080), today, 1200)).toBe(true);
+  });
+
+  it("has not started later today or on a later day", () => {
+    expect(dinnerHasStarted(dinner(today, 1080), today, 1079)).toBe(false);
+    expect(dinnerHasStarted(dinner("2026-11-20", 0), today, 1439)).toBe(false);
+  });
+});
+
+describe("parseIngredients and invisible text", () => {
+  it("drops an entry made only of zero-width spaces", () => {
+    expect(parseIngredients("Milk,\u200B\u200B, Eggs")).toEqual(["Milk", "Eggs"]);
+  });
+
+  it("strips direction overrides", () => {
+    expect(parseIngredients("Oat\u202Emilk")).toEqual(["Oatmilk"]);
   });
 });

@@ -6,6 +6,7 @@ import { SavableForm } from "@/components/ui/savable-form";
 import { recipeFor, type DishIdea } from "@/lib/dinner/cookbook";
 import { TITLE_LENGTH, WEEKDAYS } from "@/lib/dinner/plan";
 import { addDinnerAction, addDishAction, addIngredientAction, ideasAction, needsAction, saveRulesAction, type DinnerState, type IdeasState } from "./actions";
+import { Draft } from "@/components/ui/draft";
 import { useT } from "@/lib/i18n/client";
 
 /** Which weekdays always have a dinner, and when. */
@@ -40,16 +41,33 @@ export function RulesForm({ weekdays, time }: { weekdays: readonly number[]; tim
 }
 
 /** Plan a dinner on one day. Whoever plans it says whether they are in themselves. */
-export function AddDinnerForm({ today, day }: { today: string; /** The day to start on, when coming from the calendar. */ day?: string }) {
+export function AddDinnerForm({
+  today,
+  day,
+  nowClock,
+}: {
+  today: string;
+  /** The day to start on, when coming from the calendar. */
+  day?: string;
+  /** The time in the household's zone when the screen was drawn, "17:40": a hint only, the server decides. */
+  nowClock: string;
+}) {
   const t = useT();
   const [state, formAction] = useActionState(addDinnerAction, undefined);
+  const [picked, setPicked] = useState({ day: day ?? today, time: "18:00" });
+  const gone = picked.day === today && picked.time !== "" && picked.time <= nowClock;
   return (
     <form action={formAction} noValidate className="flex flex-col gap-4">
       <Locked>
         <div className="grid grid-cols-2 gap-3">
-          <Field label={t("Day")} name="day" type="date" min={today} defaultValue={state?.values?.day ?? day ?? today} />
-          <Field label={t("Time")} name="time" type="time" defaultValue={state?.values?.time ?? "18:00"} />
+          <Field label={t("Day")} name="day" type="date" min={today} defaultValue={state?.values?.day ?? day ?? today} onChange={(event) => setPicked((now) => ({ ...now, day: event.target.value }))} />
+          <Field label={t("Time")} name="time" type="time" defaultValue={state?.values?.time ?? "18:00"} onChange={(event) => setPicked((now) => ({ ...now, time: event.target.value }))} />
         </div>
+        {gone ? (
+          <p role="status" className="-mt-2 text-sm font-semibold text-barn" data-testid="time-gone">
+            {t("That time has already passed today. Pick a later time, or another day.")}
+          </p>
+        ) : null}
         <label className="flex items-center gap-3 text-lg font-semibold">
           <input type="checkbox" name="in" defaultChecked className="size-6 accent-ink" />
           {t("I'm in myself")}
@@ -64,11 +82,19 @@ export function AddDinnerForm({ today, day }: { today: string; /** The day to st
 
 type Hint = { ingredients: string[]; source: "claude" | "cookbook" };
 
+const lastFilledText = (filled: { text: string } | null) => filled?.text ?? null;
+
 /**
- * Suggest a dish, with what it needs. Type the name and press Enter (or move on to the
- * next box): what such a dish needs is filled in, from the cookbook or from Claude, to
- * change as you like. "Out of ideas?" offers a few dishes; using one fills the form too,
- * so nothing goes to the vote until someone presses the button.
+ * Suggest a dish, with what it needs. Type the name and press Enter: what such a dish
+ * needs is looked up, from the cookbook or from Claude. "Out of ideas?" offers a few
+ * dishes; using one fills the form too, so nothing goes to the vote until someone
+ * presses the button.
+ *
+ * What is looked up never lands in a box someone is writing in. It is filled in only
+ * while the needs box is empty (or still holds the last thing filled in) and the person
+ * is not in it. Otherwise it waits under the box as an offer, to use with one press.
+ * Filling at the moment someone arrived in the box put their typing in the middle of
+ * the list ("Salsatortillas").
  */
 export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What the people eating cannot have, so the cookbook offers a dish that fits. */ ruledOut: readonly string[] }) {
   const t = useT();
@@ -76,6 +102,8 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
   const [needs, setNeeds] = useState("");
   // What was filled in for the person, untouched since, and where it came from.
   const [filled, setFilled] = useState<{ text: string; source: Hint["source"] } | null>(null);
+  // What was looked up but not put in the box, because the person is writing there.
+  const [offer, setOffer] = useState<Hint | null>(null);
   const [looking, setLooking] = useState(false);
   // The idea the form was filled from, while its name is unchanged: it is marked as picked from the ideas.
   const [fromIdea, setFromIdea] = useState<string | null>(null);
@@ -95,6 +123,7 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
       setTitle("");
       setNeeds("");
       setFilled(null);
+      setOffer(null);
       setFromIdea(null);
       asked.current = "";
       lastFilled.current = "";
@@ -102,14 +131,42 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
     return result;
   }, undefined);
 
-  /** Fill the needs box, unless the person has written in it themselves. */
+  const listed = (text: string) => text.split(/[\n,;]+/).map((part) => part.trim()).filter(Boolean);
+
+  /** Put a looked-up list in the box, replacing what was filled in before. */
   function fill(hint: Hint) {
-    const current = needsBox.current?.value ?? "";
-    if (current.trim() !== "" && current !== lastFilled.current) return;
     const text = hint.ingredients.join(", ");
     lastFilled.current = text;
     setNeeds(text);
     setFilled({ text, source: hint.source });
+    setOffer(null);
+  }
+
+  /**
+   * Something was looked up. It goes in the box only if nobody is in the box and nothing
+   * of their own is there; otherwise it becomes the offer under the box.
+   */
+  function receive(hint: Hint) {
+    const box = needsBox.current;
+    const current = box?.value ?? "";
+    const theirs = current.trim() !== "" && current !== lastFilled.current;
+    if (!theirs && document.activeElement !== box) return fill(hint);
+    // Nothing to offer when they already have all of it.
+    const have = new Set(listed(current).map((name) => name.toLowerCase()));
+    setOffer(hint.ingredients.every((name) => have.has(name.toLowerCase())) ? null : hint);
+  }
+
+  /** The offer was pressed: into an empty box as it is, and after the person's own list otherwise. */
+  function takeOffer() {
+    if (!offer) return;
+    const current = needsBox.current?.value ?? "";
+    if (current.trim() === "" || current === lastFilled.current) return fill(offer);
+    const mine = listed(current);
+    const have = new Set(mine.map((name) => name.toLowerCase()));
+    setNeeds([...mine, ...offer.ingredients.filter((name) => !have.has(name.toLowerCase()))].join(", "));
+    setFilled(null);
+    setOffer(null);
+    needsBox.current?.focus();
   }
 
   // When the name is done, find what such a dish needs.
@@ -117,15 +174,20 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
     const wanted = title.trim();
     if (wanted.length < 3 || wanted === asked.current) return;
     asked.current = wanted;
+    setOffer(null);
+    // Leaving the name box and arriving in the next one are two steps for the browser.
+    // Wait for both, so "is the person in the needs box" is answered after they have landed.
+    await new Promise((done) => setTimeout(done, 80));
+    if (asked.current !== wanted) return;
     // The cookbook is on hand and free, but written in English: it only answers an English reader.
     const known = t.locale === "en" ? recipeFor(wanted, ruledOut)?.ingredients : undefined;
-    if (known) return fill({ ingredients: known, source: "cookbook" });
+    if (known) return receive({ ingredients: known, source: "cookbook" });
     setLooking(true);
     const answer = await needsAction(dinnerId, wanted).catch(() => undefined);
     setLooking(false);
     // Only the answer for the name that is in the box now counts.
     if (asked.current !== wanted || !answer?.ingredients?.length) return;
-    fill({ ingredients: answer.ingredients, source: answer.source ?? "claude" });
+    receive({ ingredients: answer.ingredients, source: answer.source ?? "claude" });
   }
 
   function getIdeas() {
@@ -143,6 +205,7 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
     lastFilled.current = text;
     setNeeds(text);
     setFilled({ text, source: ideas?.source ?? "cookbook" });
+    setOffer(null);
     setIdeas((current) => (current?.ideas ? { ...current, ideas: current.ideas.filter((other) => other.title !== idea.title) } : current));
     titleBox.current?.focus();
   }
@@ -151,6 +214,7 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
 
   return (
     <form action={formAction} noValidate className="flex flex-col gap-3" data-testid="dish-form">
+      <Draft id={`dish:${dinnerId}`} saved={state?.saved} />
       <Locked>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="dish-title" className="text-sm font-semibold">
@@ -165,10 +229,11 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
               onChange={(event) => setTitle(event.target.value)}
               onBlur={lookUp}
               onKeyDown={(event) => {
-                // Enter means "that's the dish": move on to what it needs, which asks for it.
+                // Enter means "that's the dish": look up what it needs. The person stays here
+                // while it is filled in, and moves on to the list once it is there to read.
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  needsBox.current?.focus();
+                  void lookUp();
                 }
               }}
               placeholder={t("What would you like to eat?")}
@@ -244,6 +309,16 @@ export function DishForm({ dinnerId, ruledOut }: { dinnerId: string; /** What th
                 : t("Separate with commas or new lines. You can add more later.")}
           </span>
         </label>
+        {offer ? (
+          <div className="flex flex-col items-start gap-2 rounded-2xl border-2 border-ink/25 bg-paper p-4" data-testid="needs-offer">
+            <p className="break-words">
+              <span className="font-semibold">{offer.source === "claude" ? t("Claude suggests:") : t("Kubbe's cookbook suggests:")}</span> {offer.ingredients.join(", ")}
+            </p>
+            <button type="button" onClick={takeOffer} className={`min-h-11 rounded-full border-2 border-ink px-4 text-sm font-bold ${focusRing}`}>
+              {needs.trim() === "" || needs === lastFilledText(filled) ? t("Use these") : t("Add these to mine")}
+            </button>
+          </div>
+        ) : null}
       </Locked>
       <FormError message={state?.error} />
       <SubmitButton pendingLabel={t("Putting it up…")}>{t("Put it to the vote")}</SubmitButton>

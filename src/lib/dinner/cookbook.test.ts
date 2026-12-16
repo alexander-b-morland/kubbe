@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { COOKBOOK, needsFromCookbook, pickFromCookbook, recipeFor, ruledOut } from "./cookbook";
+import { NB_DISHES, NB_INGREDIENTS } from "./cookbook-nb";
+import { COOKBOOK, inLanguage, needsFromCookbook, pickFromCookbook, recipeFor, ruledOut } from "./cookbook";
 
 const first = () => 0;
 
@@ -67,5 +68,48 @@ describe("pickFromCookbook", () => {
       expect(recipe.title.length).toBeLessThanOrEqual(60);
       expect(recipe.ingredients.length).toBeGreaterThanOrEqual(4);
     }
+  });
+});
+
+describe("the Norwegian cookbook", () => {
+  // Names that are the same word in Norwegian shops.
+  const same = new Set([
+    "Avocado", "Bacon", "Chili", "Couscous", "Dill", "Falafel", "Feta", "Halloumi", "Hummus", "Ketchup", "Lime",
+    "Mozzarella", "Oregano", "Parmesan", "Pasta", "Pesto", "Salsa", "Spaghetti", "Tzatziki", "Wraps",
+  ].filter((word) => NB_INGREDIENTS[word] === word));
+
+  it("names every dish", () => {
+    for (const recipe of COOKBOOK) expect(NB_DISHES[recipe.title], recipe.title).toBeTruthy();
+  });
+
+  it("names every ingredient", () => {
+    for (const recipe of COOKBOOK) for (const name of recipe.ingredients) expect(NB_INGREDIENTS[name], name).toBeTruthy();
+  });
+
+  it("translates everything except the words that are the same", () => {
+    for (const recipe of COOKBOOK) {
+      const idea = inLanguage(recipe, "nb");
+      idea.ingredients.forEach((name, index) => {
+        const english = recipe.ingredients[index];
+        if (name === english) expect(same.has(english), `${english} is still English`).toBe(true);
+      });
+    }
+  });
+
+  it("only allows a short list of identical names", () => {
+    const identical = Object.keys(NB_INGREDIENTS).filter((name) => NB_INGREDIENTS[name] === name);
+    expect(identical.every((name) => same.has(name))).toBe(true);
+  });
+
+  it("leaves English as it is", () => {
+    const idea = { title: "Tacos", ingredients: ["Sour cream"] };
+    expect(inLanguage(idea, "en")).toBe(idea);
+    expect(inLanguage(idea, "nb")).toEqual({ title: "Taco", ingredients: ["Rømme"] });
+  });
+
+  it("finds a dish by either name", () => {
+    expect(recipeFor("taco")?.title).toBe("Tacos");
+    expect(recipeFor("Fiskesuppe")?.title).toBe("Fish soup");
+    expect(recipeFor("linsebolognese")?.title).toBe("Lentil bolognese");
   });
 });

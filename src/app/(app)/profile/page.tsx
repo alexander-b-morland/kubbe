@@ -15,6 +15,8 @@ import { getT } from "@/lib/i18n/server";
 // This screen depends on who is signed in, so it is rendered per request.
 export const instant = false;
 
+import { describeLeaving, leavingFor } from "@/lib/leaving";
+
 export const metadata: Metadata = { title: "You" };
 
 const link =
@@ -26,6 +28,8 @@ export default async function ProfilePage() {
   // Read from the database, with the avatar and the rest of the profile.
   const [profile, members] = await Promise.all([getHousemate(household.id, user.id), listMembers(household.id)]);
   const alone = members.length === 1;
+  // What leaving would do, said beside the question.
+  const leaving = alone ? undefined : (await leavingFor(household.id, [user.id], new Date())).get(user.id);
   const admin = membership.role === "admin";
   // Colours the others have: shown as theirs, so nobody picks a roommate's by accident.
   const taken = members.filter((member) => member.userId !== user.id).map((member) => ({ colour: member.colour, name: member.name }));
@@ -46,6 +50,7 @@ export default async function ProfilePage() {
         taken={taken}
         avatar={profile!.avatar}
         bio={profile!.bio}
+        allergies={profile!.allergies}
         avoids={profile!.avoids}
         questions={QUESTIONS}
         picks={PICKS}
@@ -86,6 +91,7 @@ export default async function ProfilePage() {
             look="link"
             align="start"
             confirm={alone ? t`Leave and delete ${household.name} for good?` : t("Leave and cancel your bookings?")}
+            consequences={alone || !leaving ? undefined : { heading: t("When you leave:"), lines: describeLeaving(leaving, household.currency, t) }}
             action={removeMemberAction.bind(null, user.id)}
           >
             {t`Leave ${household.name}`}

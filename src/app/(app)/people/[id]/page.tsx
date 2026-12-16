@@ -70,6 +70,9 @@ export default async function PersonPage({ params }: PageProps<"/people/[id]">) 
               {turns === 1 ? t("1 cleaning turn done") : t`${turns} cleaning turns done`}{t(" lately")}
             </li>
           ) : null}
+          {person.allergies ? (
+            <li className="rounded-full border-2 border-barn bg-barn px-4 py-1.5 font-bold break-words text-paper" data-testid="allergies">{t`Allergic to: ${person.allergies}`}</li>
+          ) : null}
           {person.avoids ? <li className="rounded-full border-2 border-ink px-4 py-1.5 font-semibold break-words">{t`Doesn't eat: ${person.avoids}`}</li> : null}
         </ul>
 
