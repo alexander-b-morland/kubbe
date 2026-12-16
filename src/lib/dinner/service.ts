@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { dinner, dinnerReply, dinnerRule, dish, dishIngredient, dishVote, membership, profile, shoppingItem } from "@/db/schema";
+import { bagSince } from "@/lib/shopping-rules";
 import { inChargeOfDinner, MAX_DISHES, MAX_INGREDIENTS, missingDinnerDays, weekdayOf, type DinnerRule } from "./plan";
 
 // Dinners in the database. Callers have already established who is asking and which
@@ -174,16 +175,30 @@ export async function recentDishTitles(householdId: string, today: string, limit
   return rows.map((row) => row.title);
 }
 
-/** What the people coming to a dinner wrote under "I don't eat". No names attached. */
-export async function avoidsOfThoseComing(householdId: string, comingIds: readonly string[]): Promise<{ people: number; avoids: string[] }> {
+/** How an allergy is written in the list that dinner ideas are made from. */
+const asAllergy = (text: string) => `Allergy: ${text}`;
+
+/**
+ * What the people coming to a dinner cannot or would rather not eat.
+ *
+ * `avoids` is everything as plain texts with no names attached, allergies first: that is
+ * what dinner ideas are made from, and all that is ever sent anywhere. `allergies` says
+ * whose each allergy is, for the dinner's own screen, where the cook needs to know.
+ */
+export async function avoidsOfThoseComing(
+  householdId: string,
+  comingIds: readonly string[],
+): Promise<{ people: number; avoids: string[]; allergies: { userId: string; text: string }[]; preferences: string[] }> {
   const going = [...new Set(comingIds)];
   const rows = await db
-    .select({ userId: membership.userId, avoids: profile.avoids })
+    .select({ userId: membership.userId, avoids: profile.avoids, allergies: profile.allergies })
     .from(membership)
     .leftJoin(profile, eq(profile.userId, membership.userId))
     .where(eq(membership.householdId, householdId));
   const coming = rows.filter((row) => going.includes(row.userId));
-  return { people: coming.length, avoids: coming.map((row) => (row.avoids ?? "").trim()).filter(Boolean) };
+  const allergies = coming.map((row) => ({ userId: row.userId, text: (row.allergies ?? "").trim() })).filter((row) => row.text);
+  const preferences = coming.map((row) => (row.avoids ?? "").trim()).filter(Boolean);
+  return { people: coming.length, avoids: [...allergies.map((row) => asAllergy(row.text)), ...preferences], allergies, preferences };
 }
 
 // ---------------------------------------------------------------------------
@@ -307,19 +322,20 @@ export async function setCancelled(householdId: string, userId: string, dinnerId
 }
 
 /** "I'm in", or "Not this time". Someone who is not coming neither cooks nor cleans up. */
-export async function setGoing(householdId: string, userId: string, dinnerId: string, going: boolean) {
-  await db.transaction(async (tx) => {
+export async function setGoing(householdId: string, userId: string, dinnerId: string, going: boolean): Promise<"ok" | "gone"> {
+  return db.transaction(async (tx) => {
     const found = await lockDinner(tx, householdId, dinnerId);
-    if (!found) return;
+    if (!found) return "gone";
     await tx
       .insert(dinnerReply)
       .values({ dinnerId, userId, going })
       .onConflictDoUpdate({ target: [dinnerReply.dinnerId, dinnerReply.userId], set: { going } });
-    if (going) return;
+    if (going) return "ok";
     await tx
       .update(dinner)
       .set({ cookId: found.cookId === userId ? null : found.cookId, cleanerId: found.cleanerId === userId ? null : found.cleanerId })
       .where(eq(dinner.id, dinnerId));
+    return "ok";
   });
 }
 
@@ -374,25 +390,27 @@ export async function addDish(
 }
 
 /** Take an idea down. Whoever put it up can, and so can an admin. An idea whose author moved out is anyone's to remove. */
-export async function removeDish(householdId: string, userId: string, dishId: string, isAdmin: boolean) {
-  await db.transaction(async (tx) => {
+export async function removeDish(householdId: string, userId: string, dishId: string, isAdmin: boolean): Promise<"ok" | "gone" | "not-yours" | "decided"> {
+  return db.transaction(async (tx) => {
     const found = await lockDinnerOfDish(tx, householdId, dishId);
-    if (!found) return;
-    if (!isAdmin && found.suggestedBy !== null && found.suggestedBy !== userId) return;
+    if (!found) return "gone";
+    if (!isAdmin && found.suggestedBy !== null && found.suggestedBy !== userId) return "not-yours";
     // Taking down the dish that was decided on opens the vote again, which is for whoever is in charge.
-    if (found.dinner.chosenDishId === dishId && !inChargeOfDinner(found.dinner, userId, isAdmin)) return;
+    if (found.dinner.chosenDishId === dishId && !inChargeOfDinner(found.dinner, userId, isAdmin)) return "decided";
     const ingredients = await tx.select({ id: dishIngredient.id }).from(dishIngredient).where(eq(dishIngredient.dishId, dishId));
     await detachBought(tx, ingredients.map((row) => row.id));
     if (found.dinner.chosenDishId === dishId) await tx.update(dinner).set({ chosenDishId: null }).where(eq(dinner.id, found.dinner.id));
     await tx.delete(dish).where(eq(dish.id, dishId));
+    return "ok";
   });
 }
 
-export async function setVote(householdId: string, userId: string, dishId: string, vote: boolean) {
-  await db.transaction(async (tx) => {
-    if (!(await lockDinnerOfDish(tx, householdId, dishId))) return;
+export async function setVote(householdId: string, userId: string, dishId: string, vote: boolean): Promise<"ok" | "gone"> {
+  return db.transaction(async (tx) => {
+    if (!(await lockDinnerOfDish(tx, householdId, dishId))) return "gone";
     if (vote) await tx.insert(dishVote).values({ dishId, userId }).onConflictDoNothing();
     else await tx.delete(dishVote).where(and(eq(dishVote.dishId, dishId), eq(dishVote.userId, userId)));
+    return "ok";
   });
 }
 
@@ -456,44 +474,126 @@ async function lockDinnerOfIngredient(tx: Transaction, householdId: string, ingr
 }
 
 /** "We have it", or "we need to buy it after all". */
-export async function setAtHome(householdId: string, userId: string, ingredientId: string, atHome: boolean) {
-  await db.transaction(async (tx) => {
+export async function setAtHome(householdId: string, userId: string, ingredientId: string, atHome: boolean): Promise<"ok" | "gone"> {
+  return db.transaction(async (tx) => {
     const found = await lockDinnerOfIngredient(tx, householdId, ingredientId);
-    if (!found) return;
+    if (!found) return "gone";
     // Something the flat has needs no buyer.
     await tx.update(dishIngredient).set(atHome ? { atHome, claimedBy: null } : { atHome }).where(eq(dishIngredient.id, ingredientId));
     await syncShopping(tx, householdId, userId, found.dinner.id);
+    return "ok";
   });
+}
+
+/**
+ * Make the shopping list match the dinner an ingredient belongs to, inside a change that
+ * is already under way. False when the ingredient is not this household's, or is gone.
+ */
+export async function resyncIngredientIn(tx: Transaction, householdId: string, userId: string, ingredientId: string): Promise<boolean> {
+  const found = await lockDinnerOfIngredient(tx, householdId, ingredientId);
+  if (found) await syncShopping(tx, householdId, userId, found.dinner.id);
+  return Boolean(found);
 }
 
 /** Make the shopping list match the dinner an ingredient belongs to. For changes made from the list itself. */
 export async function resyncIngredient(householdId: string, userId: string, ingredientId: string) {
-  await db.transaction(async (tx) => {
-    const found = await lockDinnerOfIngredient(tx, householdId, ingredientId);
-    if (found) await syncShopping(tx, householdId, userId, found.dinner.id);
-  });
+  await db.transaction((tx) => resyncIngredientIn(tx, householdId, userId, ingredientId));
 }
 
-export async function removeIngredient(householdId: string, ingredientId: string) {
-  await db.transaction(async (tx) => {
-    if (!(await lockDinnerOfIngredient(tx, householdId, ingredientId))) return;
+export async function removeIngredient(householdId: string, ingredientId: string): Promise<"ok" | "gone"> {
+  return db.transaction(async (tx) => {
+    if (!(await lockDinnerOfIngredient(tx, householdId, ingredientId))) return "gone";
     await detachBought(tx, [ingredientId]);
     await tx.delete(dishIngredient).where(eq(dishIngredient.id, ingredientId));
+    return "ok";
   });
 }
 
 /**
  * When someone leaves the household, they no longer cook or clean up, are no longer in
- * charge of the dinners they planned, and what they said they would buy is open again.
- * Their ideas stay.
+ * charge of the dinners they planned, and what they said they would buy is open again:
+ * on the shopping list and on the dinner, so both show the same thing and the dinner
+ * offers "I'll buy it" again. What they ticked off but never entered a price for goes
+ * back to be bought. Their answers and votes for dinners still to come are removed, so
+ * nothing "comes back" if they move in again. Their ideas stay.
+ *
+ * Ends, like every change to a dinner, by making the shopping list match each dinner touched.
  */
-export async function releaseDinnerDuties(tx: Transaction, householdId: string, userId: string) {
+export async function releaseDinnerDuties(tx: Transaction, householdId: string, userId: string, today: string) {
+  const touched = new Set<string>();
+  const dinnerOf = async (ingredientIds: readonly string[]) => {
+    if (ingredientIds.length === 0) return;
+    const rows = await tx
+      .select({ dinnerId: dish.dinnerId })
+      .from(dishIngredient)
+      .innerJoin(dish, eq(dish.id, dishIngredient.dishId))
+      .where(inArray(dishIngredient.id, [...ingredientIds]));
+    rows.forEach((row) => touched.add(row.dinnerId));
+  };
+
+  // Promises to buy, on the list…
   await tx
     .update(shoppingItem)
     .set({ claimedBy: null })
     .where(and(eq(shoppingItem.householdId, householdId), eq(shoppingItem.claimedBy, userId), isNull(shoppingItem.boughtAt)));
+  // …and on the dinners, which remember them separately. Only this household's dinners.
+  const promised = await tx
+    .select({ id: dishIngredient.id })
+    .from(dishIngredient)
+    .innerJoin(dish, eq(dish.id, dishIngredient.dishId))
+    .innerJoin(dinner, eq(dinner.id, dish.dinnerId))
+    .where(and(eq(dinner.householdId, householdId), eq(dishIngredient.claimedBy, userId)));
+  if (promised.length > 0) {
+    await tx.update(dishIngredient).set({ claimedBy: null }).where(inArray(dishIngredient.id, promised.map((row) => row.id)));
+    await dinnerOf(promised.map((row) => row.id));
+  }
+
+  // Ticked off, never paid up for: nobody is left to enter the price, so it is to buy again.
+  const ticked = await tx
+    .update(shoppingItem)
+    .set({ boughtAt: null, boughtBy: null, claimedBy: null })
+    // Only what the list still shows as bought: an old tick nobody sees is not brought back.
+    .where(and(eq(shoppingItem.householdId, householdId), eq(shoppingItem.boughtBy, userId), gte(shoppingItem.boughtAt, bagSince(new Date())), isNull(shoppingItem.expenseId)))
+    .returning({ ingredientId: shoppingItem.ingredientId });
+  await dinnerOf(ticked.map((row) => row.ingredientId).filter((id): id is string => id !== null));
+
   // Nobody who has moved out is in charge of a dinner: it passes to whoever cooks, or an admin.
   await tx.update(dinner).set({ plannedBy: null }).where(and(eq(dinner.householdId, householdId), eq(dinner.plannedBy, userId)));
   await tx.update(dinner).set({ cookId: null }).where(and(eq(dinner.householdId, householdId), eq(dinner.cookId, userId)));
   await tx.update(dinner).set({ cleanerId: null }).where(and(eq(dinner.householdId, householdId), eq(dinner.cleanerId, userId)));
+
+  // Answers for dinners still to come, and votes where nothing is decided yet.
+  const ahead = await tx
+    .select({ id: dinner.id, chosenDishId: dinner.chosenDishId })
+    .from(dinner)
+    .where(and(eq(dinner.householdId, householdId), gte(dinner.day, today)));
+  if (ahead.length > 0) {
+    await tx.delete(dinnerReply).where(and(eq(dinnerReply.userId, userId), inArray(dinnerReply.dinnerId, ahead.map((row) => row.id))));
+    const open = ahead.filter((row) => row.chosenDishId === null).map((row) => row.id);
+    if (open.length > 0) {
+      const dishes = await tx.select({ id: dish.id }).from(dish).where(inArray(dish.dinnerId, open));
+      if (dishes.length > 0) await tx.delete(dishVote).where(and(eq(dishVote.userId, userId), inArray(dishVote.dishId, dishes.map((row) => row.id))));
+    }
+  }
+
+  for (const dinnerId of touched) await syncShopping(tx, householdId, userId, dinnerId);
+}
+
+/** How many dinners still to come someone cooks or cleans up for, and how many things they said they would buy. */
+export async function dinnerDutiesOf(householdId: string, today: string) {
+  const [duties, claims, ticks] = await Promise.all([
+    db
+      .select({ cookId: dinner.cookId, cleanerId: dinner.cleanerId })
+      .from(dinner)
+      .where(and(eq(dinner.householdId, householdId), gte(dinner.day, today), eq(dinner.cancelled, false))),
+    db
+      .select({ userId: shoppingItem.claimedBy })
+      .from(shoppingItem)
+      .where(and(eq(shoppingItem.householdId, householdId), isNotNull(shoppingItem.claimedBy), isNull(shoppingItem.boughtAt))),
+    db
+      .select({ userId: shoppingItem.boughtBy })
+      .from(shoppingItem)
+      .where(and(eq(shoppingItem.householdId, householdId), isNotNull(shoppingItem.boughtBy), gte(shoppingItem.boughtAt, bagSince(new Date())), isNull(shoppingItem.expenseId))),
+  ]);
+  return { duties, claims: claims.map((row) => row.userId!), ticks: ticks.map((row) => row.userId!) };
 }

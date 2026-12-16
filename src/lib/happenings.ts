@@ -1,5 +1,5 @@
 import { and, asc, count, eq, gte, inArray, lt } from "drizzle-orm";
-import { db } from "@/db";
+import { db, type Transaction } from "@/db";
 import { happening, happeningReply } from "@/db/schema";
 
 // Happenings: something to do together, and who is in. Callers have already established
@@ -52,14 +52,16 @@ export async function addHappening(householdId: string, userId: string, input: H
 }
 
 /** Change a happening. Whoever suggested it can, and so can an admin. Everyone's answers stay. */
-export async function updateHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean, input: HappeningInput): Promise<boolean> {
+export async function updateHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean, input: HappeningInput): Promise<"ok" | "gone" | "not-yours"> {
   const found = and(eq(happening.id, happeningId), eq(happening.householdId, householdId));
   const changed = await db
     .update(happening)
     .set(input)
     .where(isAdmin ? found : and(found, eq(happening.createdBy, userId)))
     .returning({ id: happening.id });
-  return changed.length > 0;
+  if (changed.length > 0) return "ok";
+  const [still] = await db.select({ id: happening.id }).from(happening).where(found);
+  return still ? "not-yours" : "gone";
 }
 
 /** Say whether you are in. */
@@ -77,7 +79,17 @@ export async function setReply(householdId: string, userId: string, happeningId:
 }
 
 /** Call it off. Whoever suggested it can, and so can an admin. */
-export async function removeHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean) {
-  const mine = and(eq(happening.id, happeningId), eq(happening.householdId, householdId));
-  await db.delete(happening).where(isAdmin ? mine : and(mine, eq(happening.createdBy, userId)));
+export async function removeHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean): Promise<"ok" | "gone" | "not-yours"> {
+  const here = and(eq(happening.id, happeningId), eq(happening.householdId, householdId));
+  const removed = await db.delete(happening).where(isAdmin ? here : and(here, eq(happening.createdBy, userId))).returning({ id: happening.id });
+  if (removed.length > 0) return "ok";
+  const [still] = await db.select({ id: happening.id }).from(happening).where(here);
+  return still ? "not-yours" : "gone";
+}
+
+/** When someone leaves, their answers to what is still to come go with them, so nothing comes back if they move in again. */
+export async function forgetReplies(tx: Transaction, householdId: string, userId: string, now: Date) {
+  const ahead = await tx.select({ id: happening.id }).from(happening).where(and(eq(happening.householdId, householdId), gte(happening.startsAt, now)));
+  if (ahead.length === 0) return;
+  await tx.delete(happeningReply).where(and(eq(happeningReply.userId, userId), inArray(happeningReply.happeningId, ahead.map((row) => row.id))));
 }

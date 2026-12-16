@@ -5,10 +5,12 @@ import { z } from "zod";
 import { addNote, MAX_NOTES, NOTE_LENGTH, removeNote, setNoteDone, setReaction } from "@/lib/board";
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
+import { cleanText } from "@/lib/text";
 
 export type BoardState = (FormState & { saved?: boolean }) | undefined;
 
 const idSchema = z.uuid();
+const goneNote = "That note has already been taken down.";
 
 function refresh() {
   revalidatePath("/board");
@@ -17,7 +19,7 @@ function refresh() {
 
 export async function addNoteAction(_previous: BoardState, form: FormData): Promise<BoardState> {
   const { user, household } = await requireExtra("board");
-  const body = String(form.get("body") ?? "").trim();
+  const body = cleanText(form.get("body"), "lines");
   if (!body) return { error: "Write something first." };
   if (body.length > NOTE_LENGTH) return { error: `Keep it under ${NOTE_LENGTH} characters.`, values: { body } };
 
@@ -35,21 +37,22 @@ export async function addNoteAction(_previous: BoardState, form: FormData): Prom
 
 export async function setNoteDoneAction(noteId: string, done: boolean): Promise<BoardState> {
   const { user, household } = await requireExtra("board");
-  if (idSchema.safeParse(noteId).success) await setNoteDone(household.id, user.id, noteId, done === true);
+  const changed = idSchema.safeParse(noteId).success && (await setNoteDone(household.id, user.id, noteId, done === true));
   refresh();
-  return { saved: true };
+  return changed ? { saved: true } : { error: goneNote };
 }
 
 export async function reactAction(noteId: string, on: boolean): Promise<BoardState> {
   const { user, household } = await requireExtra("board");
-  if (idSchema.safeParse(noteId).success && typeof on === "boolean") await setReaction(household.id, user.id, noteId, on);
+  const changed = idSchema.safeParse(noteId).success && typeof on === "boolean" && (await setReaction(household.id, user.id, noteId, on));
   refresh();
-  return { saved: true };
+  return changed ? { saved: true } : { error: goneNote };
 }
 
 export async function removeNoteAction(noteId: string): Promise<BoardState> {
   const { user, household, membership } = await requireExtra("board");
-  if (idSchema.safeParse(noteId).success) await removeNote(household.id, user.id, noteId, membership.role === "admin");
+  const result = idSchema.safeParse(noteId).success ? await removeNote(household.id, user.id, noteId, membership.role === "admin") : "gone";
+  if (result === "not-yours") return { error: "That note is not yours to take down. Ask whoever wrote it, or an admin." };
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: goneNote } : { saved: true };
 }

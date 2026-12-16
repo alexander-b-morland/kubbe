@@ -15,6 +15,8 @@ import { getT } from "@/lib/i18n/server";
 // This screen depends on who is signed in, so it is rendered per request.
 export const instant = false;
 
+import { describeLeaving, leavingFor, type Leaving } from "@/lib/leaving";
+
 export const metadata: Metadata = { title: "Household" };
 
 export default async function HouseholdPage() {
@@ -23,6 +25,8 @@ export default async function HouseholdPage() {
   const members = await listMembers(household.id);
   const admin = membership.role === "admin";
   const alone = members.length === 1;
+  // What removing each person would do, said beside the question. Only an admin can remove anyone.
+  const leaving = admin ? await leavingFor(household.id, members.map((member) => member.userId), new Date()) : new Map<string, Leaving>();
   // The zones this server knows, plus the household's own in case it is not among them.
   // "UTC" is a zone a device can report, but the list of supported zones leaves it out.
   const zones = [...new Set([household.timeZone, "UTC", ...Intl.supportedValuesOf("timeZone")])].sort();
@@ -72,6 +76,7 @@ export default async function HouseholdPage() {
                       look="link"
                       label={t`Remove ${member.name}`}
                       confirm={t`Remove ${member.name} from ${household.name} and cancel their bookings?`}
+                      consequences={leaving.has(member.userId) ? { heading: t`When ${member.name} is removed:`, lines: describeLeaving(leaving.get(member.userId)!, household.currency, t) } : undefined}
                       action={removeMemberAction.bind(null, member.userId)}
                     >
                       {t("Remove from household")}
