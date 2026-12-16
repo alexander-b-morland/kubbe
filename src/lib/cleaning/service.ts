@@ -1,14 +1,13 @@
 import { and, asc, count, eq, gte, inArray, sum } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { cleaningArea, cleaningDone, cleaningTakeover, household, membership, user } from "@/db/schema";
+import { ESTIMATES, INTERVALS, MAX_AREAS } from "./schema";
 import { assigneeFor, periodDays, periodOn, turnRefusal, type TurnAction, type TurnRefusal } from "./rota";
 
 // Database work behind the Cleaning screen. Callers have already established who is
 // asking and which household they are in (see requireHousehold).
 
-export const INTERVALS = [1, 2, 3, 7, 14, 21, 28] as const;
-export const ESTIMATES = [5, 10, 15, 20, 30, 45, 60, 90] as const;
-export const MAX_AREAS = 20;
+export { ESTIMATES, INTERVALS, MAX_AREAS };
 
 export type AreaInput = { name: string; intervalDays: number; estimateMinutes: number };
 

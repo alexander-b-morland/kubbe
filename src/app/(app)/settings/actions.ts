@@ -13,7 +13,6 @@ import { requireHousehold } from "@/lib/session";
 import { problemIn } from "@/lib/validation";
 import {
   addResource,
-  MAX_PER_KIND,
   removeMember,
   removeResource,
   renameHousehold,
@@ -22,9 +21,9 @@ import {
   setKindRule,
   setMemberRole,
   setTimeZone,
-  SLOT_LENGTHS,
   updateResource,
 } from "@/lib/settings";
+import { householdNameSchema, kindRuleSchema, kindSchema, MAX_PER_KIND, resourceSchema } from "@/lib/settings-schema";
 
 /**
  * A question to answer before a change is saved, because it cancels or moves bookings.
@@ -45,41 +44,6 @@ const roleSchema = z.enum(["admin", "member"]);
 function refreshAll() {
   revalidatePath("/", "layout");
 }
-
-const clock = z
-  .string("Enter times as hours and minutes, like 06:00.")
-  .regex(/^([01]\d|2[0-3]):[0-5]\d$|^24:00$/, "Enter times as hours and minutes, like 06:00.")
-  .transform((value) => {
-    const [hours, minutes] = value.split(":").map(Number);
-    return hours * 60 + minutes;
-  });
-
-const kindSchema = z.enum(["shower", "washer", "dryer"]);
-
-const resourceSchema = z
-  .object({
-    name: z.string("Give it a name.").trim().min(1, "Give it a name.").max(30, "Keep the name under 30 characters."),
-    enabled: z.boolean(),
-    slotMinutes: z.coerce.number("Pick a slot length from the list.").refine((value) => (SLOT_LENGTHS as readonly number[]).includes(value), "Pick a slot length from the list."),
-    opensAt: clock,
-    closesAt: clock,
-    bookAheadDays: z.coerce
-      .number("Enter how many days ahead as a whole number, from 0 to 30.")
-      .int("Enter how many days ahead as a whole number, from 0 to 30.")
-      .min(0, "Days ahead can't be negative.")
-      .max(30, "Allow booking at most 30 days ahead."),
-  })
-  .refine((value) => value.closesAt > value.opensAt, "Closing time must be after opening time.")
-  .refine((value) => value.closesAt - value.opensAt >= value.slotMinutes, "The opening hours are shorter than one slot.");
-
-const kindRuleSchema = z.object({
-  maxPerDay: z.coerce
-    .number("Enter slots a day as a whole number, from 1 to 12.")
-    .int("Enter slots a day as a whole number, from 1 to 12.")
-    .min(1, "Allow at least 1 slot a day.")
-    .max(12, "Allow at most 12 slots a day."),
-  allowBackToBack: z.boolean(),
-});
 
 // What a form sent, kept so that the question "this cancels 3 bookings, go on?" can send
 // the same again. Only these fields, and only as text.
@@ -200,7 +164,7 @@ export async function removeResourceAction(resourceId: string, expected: number)
 export async function renameHouseholdAction(_previous: SettingsState, form: FormData): Promise<SettingsState> {
   const { household, membership } = await requireHousehold();
   if (membership.role !== "admin") return { error: adminsOnly };
-  const parsed = z.string("Give your household a name.").trim().min(1, "Give your household a name.").max(40, "Keep the name under 40 characters.").safeParse(form.get("name"));
+  const parsed = householdNameSchema.safeParse(form.get("name"));
   if (!parsed.success) return { error: problemIn(parsed.error) };
   await renameHousehold(household.id, parsed.data);
   refreshAll();

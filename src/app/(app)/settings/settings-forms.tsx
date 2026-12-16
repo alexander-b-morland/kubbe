@@ -4,13 +4,11 @@ import { useActionState, useEffect, useRef, useState } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { Field, selectLook } from "@/components/ui/form";
 import { SavableForm } from "@/components/ui/savable-form";
-import { clockLabel, describeSlotLength } from "@/lib/booking/status";
+import { clockLabel, describeDuration, describeSlotLength, HALF_HOURS as halfHours } from "@/lib/booking/status";
 import type { ConfirmChange, SettingsState } from "./actions";
 import { useT } from "@/lib/i18n/client";
 
 type Action = (previous: SettingsState, form: FormData) => Promise<SettingsState>;
-
-const halfHours = Array.from({ length: 49 }, (_, index) => index * 30);
 
 /** The small "open me" hint at the end of a row that unfolds. */
 function Chevron() {
@@ -128,7 +126,7 @@ export function ResourceForm({
             <select name="slotMinutes" defaultValue={resource.slotMinutes} className={selectLook}>
               {slotLengths.map((minutes) => (
                 <option key={minutes} value={minutes}>
-                  {minutes < 60 ? t`${minutes} minutes` : minutes === 60 ? t("1 hour") : t`${minutes / 60} hours`}
+                  {describeDuration(minutes, t)}
                 </option>
               ))}
             </select>

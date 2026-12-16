@@ -5,8 +5,8 @@ import { ActionButton } from "@/components/ui/action-button";
 import { Field, FormError, Locked, selectLook, SubmitButton } from "@/components/ui/form";
 import { SavableForm } from "@/components/ui/savable-form";
 import { describeInterval } from "@/lib/cleaning/rota";
+import { SUGGESTED_AREAS } from "@/lib/cleaning/schema";
 import type { CleaningState } from "./actions";
-import { m } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/client";
 
 type Action = (previous: CleaningState, form: FormData) => Promise<CleaningState>;
@@ -49,17 +49,7 @@ function RhythmFields({
   );
 }
 
-// Rooms and everyday chores, each with a rhythm that usually fits. Tapping one fills the form.
-const suggestions = [
-  { name: m("Bathroom"), days: 7, minutes: 30 },
-  { name: m("Kitchen"), days: 7, minutes: 30 },
-  { name: m("Living room"), days: 7, minutes: 20 },
-  { name: m("Hallway"), days: 14, minutes: 15 },
-  { name: m("Empty the dishwasher"), days: 1, minutes: 5 },
-  { name: m("Take out the trash"), days: 3, minutes: 5 },
-  { name: m("Recycling"), days: 14, minutes: 15 },
-  { name: m("Water the plants"), days: 7, minutes: 10 },
-] as const;
+const suggestions = SUGGESTED_AREAS;
 
 export function AddAreaForm({
   intervals,

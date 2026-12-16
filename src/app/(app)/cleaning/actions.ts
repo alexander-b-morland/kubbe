@@ -2,13 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
+import { areaSchema } from "@/lib/cleaning/schema";
 import { problemIn } from "@/lib/validation";
 import {
   createArea,
   deleteArea,
-  ESTIMATES,
   giveBack,
-  INTERVALS,
   markDone,
   MAX_AREAS,
   redealTurns,
@@ -25,12 +24,6 @@ export type CleaningState = (FormState & { saved?: boolean; message?: string }) 
 const adminsOnly = "Only an admin can change the rooms and chores. Ask one of them.";
 const gone = "That has been removed.";
 const stale = "That turn has ended. The list now shows the current one.";
-
-const areaSchema = z.object({
-  name: z.string().trim().min(1, "Give it a name.").max(30, "Keep the name under 30 characters."),
-  intervalDays: z.coerce.number("Pick how often from the list.").refine((value) => (INTERVALS as readonly number[]).includes(value), "Pick how often from the list."),
-  estimateMinutes: z.coerce.number("Pick a time from the list.").refine((value) => (ESTIMATES as readonly number[]).includes(value), "Pick a time from the list."),
-});
 
 const idSchema = z.uuid();
 const periodSchema = z.number().int().min(0);

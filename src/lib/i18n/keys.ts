@@ -14,7 +14,7 @@ const walk = (dir: string): string[] =>
   });
 
 /** Files where a finished sentence is an error message shown by a form, said in the reader's language there. */
-const MESSAGE_FILES = /actions\.ts$|lib[\\/](money|rate-limit)\.ts$/;
+const MESSAGE_FILES = /actions\.ts$|lib[\\/](money|rate-limit|setup|settings-schema)\.ts$|cleaning[\\/]schema\.ts$/;
 const sentence = (text: string) => /^[A-Z"“][\s\S]*[.?!…]$/.test(text.trim()) && /\s/.test(text.trim());
 
 /** Every key the source asks for, with one place it is asked from. */

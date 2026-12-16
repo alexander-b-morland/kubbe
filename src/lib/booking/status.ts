@@ -55,6 +55,14 @@ export function describeSlotLength(minutes: number, t: Translate = en): string {
   return minutes % 60 === 0 ? t`${minutes / 60}-hour` : t`${minutes}-minute`;
 }
 
+/** "20 minutes", "1 hour", "2 hours": a slot length as a choice in a list. */
+export function describeDuration(minutes: number, t: Translate = en): string {
+  return minutes < 60 ? t`${minutes} minutes` : minutes === 60 ? t("1 hour") : t`${minutes / 60} hours`;
+}
+
+/** Every half hour of a day as minutes after midnight, 00:00 to 24:00: what opening hours are picked from. */
+export const HALF_HOURS: readonly number[] = Array.from({ length: 49 }, (_, index) => index * 30);
+
 /** "06:00" from minutes after midnight. */
 export function clockLabel(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
