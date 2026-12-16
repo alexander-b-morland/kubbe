@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { line } from "@/lib/text";
 
 // What a shower, a machine and a household's name must look like to be saved. Pure, so
 // the Household screens, the first-time setup and the browser all check with the same
@@ -8,11 +9,9 @@ export const SLOT_LENGTHS = [10, 15, 20, 30, 45, 60, 90, 120, 180] as const;
 
 export const MAX_PER_KIND = 6;
 
-export const householdNameSchema = z
-  .string("Give your household a name.")
-  .trim()
-  .min(1, "Give your household a name.")
-  .max(40, "Keep the name under 40 characters.");
+export const householdNameSchema = line("Give your household a name.").pipe(
+  z.string().min(1, "Give your household a name.").max(40, "Keep the name under 40 characters."),
+);
 
 /** "06:00" as minutes after midnight. */
 export const clock = z
@@ -27,7 +26,7 @@ export const kindSchema = z.enum(["shower", "washer", "dryer"]);
 
 export const resourceSchema = z
   .object({
-    name: z.string("Give it a name.").trim().min(1, "Give it a name.").max(30, "Keep the name under 30 characters."),
+    name: line("Give it a name.").pipe(z.string().min(1, "Give it a name.").max(30, "Keep the name under 30 characters.")),
     enabled: z.boolean(),
     slotMinutes: z.coerce.number("Pick a slot length from the list.").refine((value) => (SLOT_LENGTHS as readonly number[]).includes(value), "Pick a slot length from the list."),
     opensAt: clock,
