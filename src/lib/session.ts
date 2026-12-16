@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { household, membership } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { PATH_HEADER, safeNextPath, signInPathFor } from "@/lib/safe-next";
 
 /** The signed-in user, or null. */
 export async function getUser() {
@@ -14,7 +15,8 @@ export async function getUser() {
 /** The signed-in user. Sends visitors to sign in. */
 export async function requireUser() {
   const user = await getUser();
-  if (!user) redirect("/sign-in");
+  // The link they opened is remembered through signing in (the proxy notes the address).
+  if (!user) redirect(signInPathFor((await headers()).get(PATH_HEADER)));
   return user;
 }
 
@@ -40,4 +42,4 @@ export async function requireHousehold() {
   return { user, ...found };
 }
 
-export { safeNextPath } from "@/lib/safe-next";
+export { safeNextPath };

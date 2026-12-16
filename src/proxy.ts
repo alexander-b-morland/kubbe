@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/db";
 import { dinner, user } from "@/db/schema";
+import { PATH_HEADER } from "@/lib/safe-next";
 
 // A link to a roommate or a dinner that does not exist gets a real 404.
 //
@@ -24,20 +25,45 @@ async function exists(kind: string, id: string): Promise<boolean> {
   return Boolean(found);
 }
 
+/** Hand the request on, with the address that was asked for where the screens can read it. */
+function onward(request: NextRequest) {
+  const headers = new Headers(request.headers);
+  // Always written here, so a value sent from outside never gets through on these paths.
+  headers.set(PATH_HEADER, `${request.nextUrl.pathname}${request.nextUrl.search}`);
+  return NextResponse.next({ request: { headers } });
+}
+
 export async function proxy(request: NextRequest) {
+  const [, kind, id = "", ...rest] = request.nextUrl.pathname.split("/");
+  const checked = (kind === "people" || kind === "dinner") && id !== "" && rest.length === 0;
   // Server actions on these screens arrive as POSTs: they check for themselves.
-  if (request.method !== "GET" && request.method !== "HEAD") return NextResponse.next();
-  const [, kind, id = ""] = request.nextUrl.pathname.split("/");
+  if (!checked || (request.method !== "GET" && request.method !== "HEAD")) return onward(request);
   try {
-    if (await exists(kind, decodeURIComponent(id))) return NextResponse.next();
+    if (await exists(kind, decodeURIComponent(id))) return onward(request);
   } catch {
     // If the database cannot be asked, let the page answer as before.
-    return NextResponse.next();
+    return onward(request);
   }
   // An address no route has: Next.js renders the not-found screen with a 404.
   return NextResponse.rewrite(new URL("/_gone", request.url));
 }
 
+// The signed-in screens. Each sends a signed-out visitor to sign in, and the address
+// noted above is what brings them back afterwards (see signInPathFor).
 export const config = {
-  matcher: ["/people/:id", "/dinner/:id"],
+  matcher: [
+    "/home",
+    "/calendar",
+    "/settings/:path*",
+    "/profile",
+    "/shower",
+    "/laundry",
+    "/cleaning",
+    "/dinner/:path*",
+    "/shopping",
+    "/expenses/:path*",
+    "/happenings",
+    "/board",
+    "/people/:id",
+  ],
 };

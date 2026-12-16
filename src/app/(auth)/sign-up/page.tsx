@@ -23,7 +23,7 @@ export default async function SignUpPage({ searchParams }: PageProps<"/sign-up">
   // tells you whether it exists, so it is counted like the invitation screen's own lookups.
   const code = normaliseJoinCode(nextPath.replace(/^\/join\//, ""));
   const invitedTo =
-    nextPath && isJoinCode(code) && (await allowAttempt(`join-view:${await clientAddress()}`, 30, 3600)) ? await findHouseholdByCode(code) : null;
+    nextPath.startsWith("/join/") && isJoinCode(code) && (await allowAttempt(`join-view:${await clientAddress()}`, 30, 3600)) ? await findHouseholdByCode(code) : null;
 
   return (
     <>
