@@ -73,13 +73,14 @@ Package manager is npm. Keep this list current as scripts are added.
 - `src/lib/households.ts`, `src/lib/settings.ts`: creating, joining, listing, and what the Household screen changes. Database rules live here, not in the screens.
 - `src/lib/setup.ts`: the first-time setup, pure. `setupDefaults` (what is filled in), `planSetup` (checks a filled-in setup and works out what it creates), `problemAtStep`. `createHousehold` in `households.ts` writes the plan.
 - `src/lib/settings-schema.ts`, `src/lib/cleaning/schema.ts`: what a shower, a machine, a kind's rule, a household name and a room must look like. Pure, shared by the settings actions, the cleaning actions and the setup. A new check goes here, not into an action.
-- `src/lib/booking`: `rules.ts` (pure rules), `service.ts` (database), `actions.ts` (server actions), `status.ts` ("Free until 07:30"), `defaults.ts` (what a new household starts with), `changes.ts` (pure: which bookings a new slot length, new hours or a new time zone cancels or moves).
+- `src/lib/booking`: `rules.ts` (pure rules), `service.ts` (database), `actions.ts` (server actions), `status.ts` ("Free until 07:30", and `describeRule`, the rule line as one sentence), `defaults.ts` (what a new household starts with), `changes.ts` (pure: which bookings a new slot length, new hours or a new time zone cancels or moves). `service.ts` also has `cancelBookingFor`, an admin cancelling someone else's slot.
 - `src/lib/cleaning`: `rota.ts` (pure rota maths), `service.ts` (database). Turns are computed, never stored; only "done" and "taken over" are stored.
 - `src/components/booking`: `BookingScreen` and `SlotList`, shared by shower and laundry. A new bookable thing should reuse them.
-- `src/components/ui`: `Field`, `SubmitButton`, `FormError`, `ActionButton`, `SavableForm` (a Save button only once something changed; `sticky` keeps it in view on a long form), `QuickAddForm` (one box and a button, for adding to a list again and again), `Locked` (fields that cannot be changed while their form is being sent), `Remaining` (characters left). Forms post to server actions and get errors back through `useActionState`.
+- `src/components/ui`: `Field`, `SubmitButton`, `FormError`, `ActionButton`, `SavableForm` (a Save button only once something changed; `sticky` keeps it in view on a long form), `QuickAddForm` (one box and a button, for adding to a list again and again), `Locked` (fields that cannot be changed while their form is being sent), `Remaining` (characters left), `UndoToast` with `offerUndo` and `sayInToast` (`undo-toast.tsx`: one toast at the bottom, mounted once in `(app)/layout.tsx`; a removal that can be put back offers "Undo" for 8 seconds; a refusal whose button has left the screen is said there), `Draft` (`draft.tsx`: keeps what is being typed in a form in sessionStorage, so a refresh or an expired session does not lose it; never passwords; forgotten on the sign-in screens through `ForgetDrafts`). Forms post to server actions and get errors back through `useActionState`.
 - `src/components/money/split-fields.tsx`: `SplitFields`, "Evenly" or "An amount each", shared by expenses and what was paid for the shopping.
 - `src/lib/extras.ts`, `src/lib/extras-guard.ts`: the eight areas a household switches on or off, shower, laundry and cleaning included (since 2026-11-19). Each area's screens and actions start with `requireExtra(key)`, which is `requireHousehold()` plus a check that the household has that area switched on. Home, the calendar and the navigation leave out what is switched off. Booking and cancelling are shared by Shower and Laundry, so they use `requireExtraOfKind`: the area comes from the kind of the resource as the database has it, never from the address a request was posted to.
-- `src/lib/dinner`: `plan.ts` (pure rules), `service.ts` (database), `ideas.ts` (Claude, falling back to `cookbook.ts`).
+- `src/lib/text.ts`: `cleanText` and the zod helper `line()`. `src/lib/safe-next.ts`: the allowlist for where sign-in may lead. `src/lib/leaving.ts`: `leavingFor` and `describeLeaving`, what a person leaves behind, shown before removing or leaving. `src/lib/shopping-rules.ts`: the shopping list's fixed numbers.
+- `src/lib/dinner`: `plan.ts` (pure rules), `service.ts` (database), `ideas.ts` (Claude, falling back to `cookbook.ts`), `cookbook-nb.ts` (Norwegian names for the cookbook's dishes and ingredients).
 - `src/lib/shopping.ts` (the list), `src/lib/expenses.ts` (expenses, repayments, their history, people who moved out), `src/lib/money.ts` (pure: split, debts pair by pair or simplified, repayment states), `src/lib/board.ts`, `src/lib/happenings.ts`, `src/lib/profile.ts`.
 - `src/lib/notices.ts`: what happened to one person while they were not looking ("Kari made you an admin"). `tell(tx, …)` inside the change's own transaction, `listNotices`, `markSeen`, and the pure `describeNotice`. Home shows the unseen ones under "Since you last looked". A new kind is a name in `NOTICE_KINDS` and a sentence in `describeNotice`.
 - `src/lib/dashboard.ts`: `buildToDos`, the pure function behind "Yours to do" on Home. A new part of the app that gives people something to do adds its lines there.
@@ -106,17 +107,17 @@ Package manager is npm. Keep this list current as scripts are added.
 - **A household is created by the setup, all at once.** Nothing exists until the last step: `setUpHouseholdAction` checks the whole form with `planSetup` and `createHousehold` writes it in one transaction. The browser checks each step with the same function, but the server decides. The setup asks no money rules and gives no roles, and it never runs for a household that exists: everything it asks is changed under Household afterwards. "None" of a kind still creates one, switched off.
 - **Who lives where changes under a lock.** Joining, leaving, removing someone and changing a role each start with `lockHousehold(tx, id)` inside one transaction. Without it, two people pressing at once can both pass a check only one should (the last two admins both leaving).
 - **Removing someone replaces the join code.** They know the old one.
-- **Cleaning turns under way do not move.** Before anything that shifts the rotation (someone joins or leaves, a room is removed), call `pinCurrentTurns(tx, householdId, today)` in the same transaction.
+- **Cleaning turns under way do not move.** Before anything that shifts the rotation (someone joins or leaves, a room is removed), call `pinCurrentTurns(tx, householdId, today)` in the same transaction. One exception: in a household's first 7 days (`GATHERING_DAYS`, `stillGathering`) someone joining pins only turns already done, so the first roommates share the first week's turns instead of the founder holding them all. Older households pin exactly as before.
 - **A rota starts on the day the admin picks.** Until then its row has `startsOn` set: it says when it starts, has no buttons, and counts as nobody's turn on Home and in the headline. Changing the start day or the rhythm starts its turns over.
 - **An action applies to what was on screen.** Cleaning actions carry the period the person was looking at and do nothing if a new one has started. Booking actions carry the exact slot start. Rule changes carry the mark of the bookings they were said to cancel, and removing a shower the number.
 - **A missing roommate or dinner is a real 404.** Every screen streams, so a page that calls `notFound()` has already answered 200. `src/proxy.ts` checks `/people/:id` and `/dinner/:id` exist at all before the page renders. Whether it is in the reader's household is still the page's job. Never check a join code there: that would make codes guessable without the rate limit.
 - **Guessable things are rate limited.** Sign-in, sign-up, join attempts and invite-link lookups go through `allowAttempt` in `src/lib/rate-limit.ts`. The limits are active in production only. Sign-in's tight limit counts the email together with the client address (`signInLimits`), so knowing someone's address is not enough to lock them out; a loose one per email and one per address stand behind it.
 - **The client address comes from Vercel's own header.** `clientAddress()` reads `x-vercel-forwarded-for` (then `x-real-ip`, then `x-forwarded-for`) on Vercel only. Vercel documents that it overwrites `x-forwarded-for` "to prevent IP spoofing", and that the `x-vercel-` one stays right behind a proxy (https://vercel.com/docs/headers/request-headers). Off Vercel nothing vouches for these headers.
-- **Redirects after signing in go through `safeNextPath`,** which accepts only an invite link. Never redirect to a path taken from the URL any other way.
+- **Redirects after signing in go through `safeNextPath`,** which accepts an invite link or one of the app's own screens from a fixed list in `src/lib/safe-next.ts`, with only the query values those screens read; the answer is rebuilt from checked parts. A new screen that should survive signing in is added to that list. Never redirect to a path taken from the URL any other way. `src/proxy.ts` passes the asked-for address on in the `x-kubbe-path` header and `requireUser` sends it through `signInPathFor`.
 - **There is no public auth route.** All sign-in and sign-up goes through server actions, which validate and rate limit. Google sign-in will need `/api/auth` back: when adding it, also add name validation in the auth library's database hooks and database-backed rate limiting there.
 - **The shopping list follows the dinner.** Every change to a dinner, its dishes or ingredients ends with `syncShopping` in the same transaction. Do not insert or delete a dinner's shopping items anywhere else.
 - **Nobody is in for a dinner until they say so.** Whoever plans one chooses whether they are in themselves; everyone else answers (`dinner_reply`). Cooking or cleaning up makes you in; saying no releases both.
-- **Dinner ideas never send names.** `ideas.ts` gets a head count, the "I don't eat" texts and dish names. What comes back is cut to size and shown; it is stored only when someone puts it to the vote. Asking is rate limited per person, per household and for the whole app, and `max_tokens` is kept low, because each answer costs money.
+- **Dinner ideas never send names.** `ideas.ts` gets a head count, the "I don't eat" texts, the allergies (also as texts) and dish names. What comes back is cut to size and shown; it is stored only when someone puts it to the vote. Asking is rate limited per person, per household and for the whole app, and `max_tokens` is kept low, because each answer costs money.
 - **Paying back applies to what was on screen.** `addRepayment` (`src/lib/expenses.ts`) locks the household, works the debts out again and records the payment only while that much is still left between those two; what already waits to be confirmed is not left. Part of a debt is fine, more than is left is refused. Do not add a way to record a repayment that skips it.
 - **A repayment is two-sided.** Recorded by the person owed, it counts at once. Recorded by anyone else, it is `pending` until the person owed confirms it, or `AUTO_CONFIRM_DAYS` (7) pass; they can also say it never arrived (`disputed`), and then it does not count. Only what `counting()` returns goes into debts. The state after 7 days is worked out on reading (`repaymentState`), never written by a job.
 - **Debts are pair by pair** (`pairwiseDebts`), unless an admin switches on "Simplify debts" (`household.simplify_debts`), which nets across the flat with `settleUp`. Always go through `openDebts`.
@@ -128,7 +129,12 @@ Package manager is npm. Keep this list current as scripts are added.
 - **A cleaning turn is its holder's.** Only whoever holds the turn marks it done; anyone else presses "I'll take it" first, which makes them the holder (two presses on purpose). A "done" is undone by whoever ticked it, the holder, or an admin. Nothing can be done to a rota that has not started. The rule is `turnRefusal` in `rota.ts`, checked in `changeTurn` with the room locked.
 - **A dinner has someone in charge.** Calling it off, bringing it back, deciding the dish and opening the vote again are for whoever planned it (`dinner.plannedBy`) or an admin: `inChargeOfDinner`. A dinner nobody planned (a fixed dinner day) is in the hands of whoever cooks it. Who called it off is kept (`cancelledBy`) and shown.
 - **Nobody's role changes silently.** Any admin can demote any other, the founder too (the owner's decision, 2026-12). `setMemberRole` tells the person with `tell` in the same transaction. Leaving or being removed deletes their notices for that household.
-- **Someone who leaves is released.** `removeMember` calls `releaseDinnerDuties` so they no longer cook, clean up or hold a shopping claim.
+- **Someone who leaves is released.** `removeMember` calls `releaseDinnerDuties` (cooking, cleaning up, planning, claims on the list and on a dinner's ingredients, unpaid ticks, answers and votes for what is still to come), `forgetReplies` (happenings) and `releaseTasks` (their open to-dos become anyone's and the author is told), and deletes their cleaning takeovers. Debts stay. `leavingFor` must list whatever a new feature adds to this.
+- **Text is cleaned before it is stored.** Every name, title and note goes through `cleanText` (or `line()` in a zod schema): direction overrides and control characters are removed, a text with nothing visible in it counts as empty. Zero-width joiners and variation selectors inside text stay, emoji need them.
+- **An action that changed nothing says so.** Service functions return what happened ("ok", "gone", "not-yours", ...), and the action turns anything but "ok" into a sentence. Never return success for a row that was not there.
+- **A dinner cannot be planned for a time that has passed,** and one that has started no longer asks for answers.
+- **Only an admin cancels someone else's booking** (`cancelBookingForMember`), and the person is told with a notice.
+- **Removing from the shopping list can be undone, by whoever removed it, for ten minutes.** `removeItem` moves the row to `removed_shopping_item`; `restoreItem` brings it back with the same id. Nothing else reads that table.
 - **Server actions validate every argument,** including ones bound on the server such as a member id or a role. They arrive from the browser like any other input.
 - **An account made from an invitation joins that household at once.** `signUp` does it, counted against the same join limits. The invitation screen is still what someone with an account sees.
 - **Two roommates do not share a colour while a free one is left.** `setMemberColour` refuses it; joining hands out the first free colour and an avatar nobody there has.
@@ -220,7 +226,9 @@ The three room drawings are the `RoomArt` component (`src/components/illustratio
 
 **A refused form says a sentence.** Actions answer with `problemIn(parsed.error)` (`src/lib/validation.ts`), never `issues[0].message`: the validator's own wording ("Invalid input: expected number, received NaN") must not reach a reader. Give `z.coerce.number("…")` and `.int("…")` a message of their own.
 
-**Confirming.** Anything that removes or replaces goes through `ActionButton` with `confirm` worded as what will happen ("Remove Knut and cancel their bookings?"). It shows a "Keep as it is" button beside the question. An action whose result would not show on the screen returns a `message` saying what it did ("Dealt out again. 1 turn changed hands.").
+**Confirming.** Anything that removes or replaces goes through `ActionButton` with `confirm` worded as what will happen ("Remove Knut and cancel their bookings?"). It shows a "Keep as it is" button beside the question. An action whose result would not show on the screen returns a `message` saying what it did ("Dealt out again. 1 turn changed hands."). The shopping list is the exception: removing a thing there is instant and offers Undo in the toast (`offerUndo`), because the per-item question got in the way. Everything else that removes still confirms.
+
+Allergies ("Allergies at the table") show in a `barn` panel at the top of a dinner for whoever cooks, separate from "I don't eat".
 
 **No CSS Modules.** The Tailwind rule in `next.config.ts` treats every `.css` file as global, so `*.module.css` imports come back empty and the styles silently do not apply. Use Tailwind utilities, or a plain `.css` file with prefixed class names (see `src/components/logo/kubbe-logo.css`).
 
@@ -251,9 +259,17 @@ English and Norwegian (bokmål), since 2026-11-19. One switch changes the whole 
 - **Dates** come from `describeDay(day, t)` and `shortDate(day, t)`, which use the reader's language for weekdays and months.
 - **Words that are settled in Norwegian:** a household is "kollektiv", a roommate "romkamerat", a slot "tid", a cleaning turn "tur", being in for something "er med". The areas are Dusj, Klesvask, Rengjøring, Middag, Handleliste, Utgifter, Hva skjer and Oppslagstavle.
 - **The choice** lives in the `kubbe-locale` cookie, so it works signed out, and on `profile.locale`, so signing in on another phone brings it along.
-- **Claude answers in the reader's language** (`language` in `suggestDishes` and `suggestNeeds`). The built-in cookbook is English only, so the dish form does not offer from it to a Norwegian reader; it asks the server instead.
+- **Claude answers in the reader's language** (`language` in `suggestDishes` and `suggestNeeds`). The built-in cookbook is written in English, but its answers are put into Norwegian through `cookbook-nb.ts` (`inLanguage`) on the server. The dish form still looks a dish up in the cookbook itself only for an English reader; a Norwegian reader asks the server, which answers from Claude or the cookbook in Norwegian.
 - **Names given at creation are data.** A new household's "Dusj" and "Vaskemaskin" are named in the language of whoever starts it and stay that way for everyone. So do the descriptions of expenses made from the shopping list.
-- Not translated: the titles in the browser tab, the text in the web app manifest, and the built-in cookbook.
+- Not translated: the titles in the browser tab, the text in the web app manifest, and the built-in cookbook's own text (its answers are translated, see above).
+
+## Fifth PR: correctness and polish (2026-12-16)
+
+- Stale actions say what happened; duplicate room names and impossible dates are refused; invisible text is stripped.
+- Leaving or removing someone cleans up and says what it will do first.
+- Signing in returns you to the screen you asked for. Cookbook answers and the rule line are in Norwegian.
+- First-week cleaning turns are shared. The shopping list offers undo instead of a question. The cook sees allergies.
+- An admin cancels a booking for someone away. Drafts survive a refresh. Migration 0012.
 
 ## Working agreements
 
@@ -316,7 +332,7 @@ Needs the owner:
 Can be built any time:
 
 - Reminders (web push), repeating bookings.
-- Norwegian for the browser tab titles and the built-in cookbook. Have a Norwegian speaker read the whole app once: the table was written in one go and checked only in screenshots.
+- Norwegian for the browser tab titles. Have a Norwegian speaker read the whole app once: the table was written in one go and checked only in screenshots.
 - From the test roommates, asked for but not built:
   - A way to see what changed since you last looked (who booked, who answered, what was added).
   - A warning when a happening is suggested on top of a dinner or the other way round.
@@ -329,10 +345,10 @@ Can be built any time:
   - Deleting a user account would cascade away the expenses they paid and unbalance the books. No screen deletes accounts yet: change those foreign keys to `restrict` before adding one.
 - Dinners: a different time per fixed day (the table allows it, the form sets one time for all), removing a single ingredient, and a note on a dinner ("bring a friend").
 - The `dinner_absence` table is no longer used; drop it in a later migration.
-- An admin cancelling someone else's booking, for the roommate who booked and left town.
 - A squiggle under "You" on a booked slot, from the first design sketch.
+- Purge `removed_shopping_item` on a schedule: rows older than ten minutes are only cleared when someone next removes something.
 - Longer or expiring join codes, and a content security policy beyond `frame-ancestors`.
-- Refusing duplicate room names. Keeping the eight-week cleaning tally when a room's rhythm changes.
+- Keeping the eight-week cleaning tally when a room's rhythm changes.
 - Clock-change days are only verified for Europe/Oslo with the default hours. Zones that change at midnight, and households open before 03:00, have known rough edges on those two days.
 
 Live site: https://kubbe-zeta.vercel.app
