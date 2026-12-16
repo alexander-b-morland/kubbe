@@ -2,6 +2,7 @@ import { count, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { cleaningArea, household, membership, profile, resource, user, removalNotice } from "@/db/schema";
 import { generateJoinCode } from "@/lib/join-code";
+import { stillGathering } from "@/lib/cleaning/rota";
 import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { AVATAR_NAMES, DEFAULT_AVATAR } from "@/components/avatar/avatars";
 import { MEMBER_COLOURS, nextMemberColour } from "@/lib/member-colours";
@@ -71,7 +72,7 @@ export async function createHousehold(userId: string, plan: SetupPlan, now: Date
 
 export async function findHouseholdByCode(code: string) {
   const [found] = await db
-    .select({ id: household.id, name: household.name, timeZone: household.timeZone })
+    .select({ id: household.id, name: household.name, timeZone: household.timeZone, createdAt: household.createdAt })
     .from(household)
     .where(eq(household.joinCode, code))
     .limit(1);
@@ -102,8 +103,10 @@ export async function joinHousehold(userId: string, code: string): Promise<JoinR
         .leftJoin(profile, eq(profile.userId, membership.userId))
         .where(eq(membership.householdId, found.id));
       if (members.length >= MAX_MEMBERS) return { ok: false, reason: "full" };
-      // A new person changes the cleaning rotation. Turns under way stay where they are.
-      await pinCurrentTurns(tx, found.id, dayInZone(new Date(), found.timeZone));
+      // A new person changes the cleaning rotation. Turns under way stay where they are,
+      // except in a household still gathering: there the rooms the founder set up alone
+      // are dealt out between everyone as they arrive, and only what is done stays put.
+      await pinCurrentTurns(tx, found.id, dayInZone(new Date(), found.timeZone), stillGathering(found.createdAt, new Date()) ? "done" : "all");
       await tx.insert(membership).values({
         householdId: found.id,
         userId,

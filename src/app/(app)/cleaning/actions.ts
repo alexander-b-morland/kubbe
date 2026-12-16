@@ -23,6 +23,7 @@ export type CleaningState = (FormState & { saved?: boolean; message?: string }) 
 
 const adminsOnly = "Only an admin can change the rooms and chores. Ask one of them.";
 const gone = "That has been removed.";
+const sameName = (name: string) => `There is already one called ${name}. Give this one another name.`;
 const stale = "That turn has ended. The list now shows the current one.";
 
 const idSchema = z.uuid();
@@ -51,9 +52,9 @@ export async function addAreaAction(_previous: CleaningState, form: FormData): P
   if (!(offset >= -14 && offset <= 62)) {
     return { error: "Pick a start day between two weeks ago and two months from now.", values: { name: String(form.get("name") ?? "") } };
   }
-  if (!(await createArea(household.id, parsed.data, startDay))) {
-    return { error: `A household can have ${MAX_AREAS} rooms and chores. Remove one to add another.` };
-  }
+  const created = await createArea(household.id, parsed.data, startDay);
+  if (created === "full") return { error: `A household can have ${MAX_AREAS} rooms and chores. Remove one to add another.` };
+  if (created === "duplicate") return { error: sameName(parsed.data.name), values: { name: parsed.data.name } };
   refresh();
   return { saved: true };
 }
@@ -66,7 +67,9 @@ export async function updateAreaAction(areaId: string, _previous: CleaningState,
   const picked = String(form.get("startDay") ?? "");
   const offset = isDay(picked) ? daysBetween(today, picked) : Number.NaN;
   if (picked !== "" && !(offset >= -62 && offset <= 62)) return { error: "Pick a start day within two months of today." };
-  if (!idSchema.safeParse(areaId).success || !(await updateArea(household.id, areaId, parsed.data, today, picked === "" ? undefined : picked))) return { error: gone };
+  const updated = idSchema.safeParse(areaId).success ? await updateArea(household.id, areaId, parsed.data, today, picked === "" ? undefined : picked) : "gone";
+  if (updated === "gone") return { error: gone };
+  if (updated === "duplicate") return { error: sameName(parsed.data.name) };
   refresh();
   return { saved: true };
 }
@@ -74,9 +77,9 @@ export async function updateAreaAction(areaId: string, _previous: CleaningState,
 export async function deleteAreaAction(areaId: string): Promise<CleaningState> {
   const { household, membership, today } = await context();
   if (membership.role !== "admin") return { error: adminsOnly };
-  if (idSchema.safeParse(areaId).success) await deleteArea(household.id, areaId, today);
+  const removed = idSchema.safeParse(areaId).success && (await deleteArea(household.id, areaId, today));
   refresh();
-  return { saved: true };
+  return removed ? { saved: true } : { error: "That was already removed." };
 }
 
 export async function redealTurnsAction(): Promise<CleaningState> {

@@ -2,7 +2,7 @@ import { and, asc, count, eq, gte, inArray, sum } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { cleaningArea, cleaningDone, cleaningTakeover, household, membership, user } from "@/db/schema";
 import { ESTIMATES, INTERVALS, MAX_AREAS } from "./schema";
-import { assigneeFor, periodDays, periodOn, turnRefusal, type TurnAction, type TurnRefusal } from "./rota";
+import { assigneeFor, periodDays, periodOn, roomKey, turnRefusal, type TurnAction, type TurnRefusal } from "./rota";
 
 // Database work behind the Cleaning screen. Callers have already established who is
 // asking and which household they are in (see requireHousehold).
@@ -154,7 +154,13 @@ export async function listTurnsBetween(householdId: string, fromDay: string, toD
  * someone moves in or out or a room is removed. Without it, a turn somebody has been
  * counting on all week would silently become someone else's.
  */
-export async function pinCurrentTurns(tx: Transaction, householdId: string, today: string) {
+export async function pinCurrentTurns(
+  tx: Transaction,
+  householdId: string,
+  today: string,
+  /** "done" pins only the turns already ticked off: for a household still gathering, see stillGathering. */
+  which: "all" | "done" = "all",
+) {
   const areas = await tx
     .select()
     .from(cleaningArea)
@@ -175,24 +181,29 @@ export async function pinCurrentTurns(tx: Transaction, householdId: string, toda
     .from(cleaningTakeover)
     .where(inArray(cleaningTakeover.areaId, areas.map((area) => area.id)));
 
+  const done = which === "done" ? await tx.select({ areaId: cleaningDone.areaId, period: cleaningDone.period }).from(cleaningDone).where(inArray(cleaningDone.areaId, areas.map((area) => area.id))) : [];
+
   const pins = areas.flatMap((area, areaIndex) => {
     const period = periodOn(area, today);
     if (held.some((row) => row.areaId === area.id && row.period === period)) return [];
+    if (which === "done" && !done.some((row) => row.areaId === area.id && row.period === period)) return [];
     const userId = assigneeFor({ period, areaIndex, memberIds });
     return userId ? [{ areaId: area.id, period, userId, pinned: true }] : [];
   });
   if (pins.length > 0) await tx.insert(cleaningTakeover).values(pins).onConflictDoNothing();
 }
 
-export async function createArea(householdId: string, input: AreaInput, startDay: string) {
+export async function createArea(householdId: string, input: AreaInput, startDay: string): Promise<"ok" | "full" | "duplicate"> {
   return db.transaction(async (tx) => {
-    // Lock the household so two requests cannot both pass the count.
+    // Lock the household so two requests cannot both pass the count, or both add the same name.
     await tx.select({ id: household.id }).from(household).where(eq(household.id, householdId)).for("update");
-    const [existing] = await tx.select({ areas: count() }).from(cleaningArea).where(eq(cleaningArea.householdId, householdId));
-    if (existing.areas >= MAX_AREAS) return false;
+    const existing = await tx.select({ name: cleaningArea.name }).from(cleaningArea).where(eq(cleaningArea.householdId, householdId));
+    if (existing.length >= MAX_AREAS) return "full";
+    // Two rooms with one name read as the same turn twice on Home.
+    if (existing.some((area) => roomKey(area.name) === roomKey(input.name))) return "duplicate";
     // The first turn starts on the day the admin picked. A weekly rhythm then turns over on that weekday.
     await tx.insert(cleaningArea).values({ householdId, ...input, startDay });
-    return true;
+    return "ok";
   });
 }
 
@@ -200,13 +211,13 @@ export async function createArea(householdId: string, input: AreaInput, startDay
  * Change a room. A new rhythm starts over from today, and with it the record of
  * which periods were done, since the periods are no longer the same ones.
  */
-export async function updateArea(householdId: string, areaId: string, input: AreaInput, today: string, startDay?: string) {
+export async function updateArea(householdId: string, areaId: string, input: AreaInput, today: string, startDay?: string): Promise<"ok" | "gone" | "duplicate"> {
   return db.transaction(async (tx) => {
-    const [found] = await tx
-      .select()
-      .from(cleaningArea)
-      .where(and(eq(cleaningArea.id, areaId), eq(cleaningArea.householdId, householdId)));
-    if (!found) return false;
+    await tx.select({ id: household.id }).from(household).where(eq(household.id, householdId)).for("update");
+    const all = await tx.select().from(cleaningArea).where(eq(cleaningArea.householdId, householdId));
+    const found = all.find((area) => area.id === areaId);
+    if (!found) return "gone";
+    if (all.some((area) => area.id !== areaId && roomKey(area.name) === roomKey(input.name))) return "duplicate";
 
     // A new rhythm or a new start day makes new periods, so the old ones' ticks no longer mean anything.
     const moved = startDay !== undefined && startDay !== found.startDay;
@@ -220,15 +231,16 @@ export async function updateArea(householdId: string, areaId: string, input: Are
     } else {
       await tx.update(cleaningArea).set(input).where(eq(cleaningArea.id, areaId));
     }
-    return true;
+    return "ok";
   });
 }
 
-export async function deleteArea(householdId: string, areaId: string, today: string) {
-  await db.transaction(async (tx) => {
+export async function deleteArea(householdId: string, areaId: string, today: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
     // Removing a room moves the later rooms up one place in the rotation.
     await pinCurrentTurns(tx, householdId, today);
-    await tx.delete(cleaningArea).where(and(eq(cleaningArea.id, areaId), eq(cleaningArea.householdId, householdId)));
+    const removed = await tx.delete(cleaningArea).where(and(eq(cleaningArea.id, areaId), eq(cleaningArea.householdId, householdId))).returning({ id: cleaningArea.id });
+    return removed.length > 0;
   });
 }
 

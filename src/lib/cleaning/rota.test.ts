@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assigneeFor, describeDue, describeInterval, periodDays, periodOn, startDayFor, turnRefusal } from "./rota";
+import { assigneeFor, describeDue, describeInterval, periodDays, periodOn, roomKey, startDayFor, stillGathering, turnRefusal } from "./rota";
 
 const weekly = { id: "bathroom", startDay: "2026-11-16", intervalDays: 7 }; // a Monday
 const people = ["ida", "knut", "per"];
@@ -117,5 +117,40 @@ describe("turnRefusal", () => {
   it("does nothing, without complaint, when done is pressed twice or there is nothing to undo", () => {
     expect(turnRefusal({ ...turn, doneBy: "kari", action: "done", userId: "ola" })).toBeNull();
     expect(turnRefusal({ ...turn, action: "undo", userId: "ola" })).toBeNull();
+  });
+});
+
+describe("a household still gathering", () => {
+  const created = new Date("2026-11-16T12:00:00Z");
+
+  it("is gathering for the first seven days", () => {
+    expect(stillGathering(created, new Date("2026-11-16T12:00:00Z"))).toBe(true);
+    expect(stillGathering(created, new Date("2026-11-22T11:59:00Z"))).toBe(true);
+  });
+
+  it("is done gathering after that", () => {
+    expect(stillGathering(created, new Date("2026-11-23T12:00:00Z"))).toBe(false);
+    expect(stillGathering(created, new Date("2026-12-20T12:00:00Z"))).toBe(false);
+  });
+});
+
+describe("roomKey", () => {
+  it("ignores capitals and the spaces around a name", () => {
+    expect(roomKey("  Bathroom ")).toBe("bathroom");
+    expect(roomKey("BATHROOM")).toBe(roomKey("bathroom"));
+    expect(roomKey("Kitchen")).not.toBe(roomKey("Bathroom"));
+  });
+});
+
+describe("staggering the rooms", () => {
+  const turn = (areaIndex: number, memberIds: string[]) => assigneeFor({ period: 0, areaIndex, memberIds });
+
+  it("gives three rooms to three different people when there are three", () => {
+    const who = [0, 1, 2].map((index) => turn(index, ["a", "b", "c"]));
+    expect(new Set(who).size).toBe(3);
+  });
+
+  it("goes round again when there are fewer people than rooms", () => {
+    expect([0, 1, 2].map((index) => turn(index, ["a", "b"]))).toEqual(["a", "b", "a"]);
   });
 });

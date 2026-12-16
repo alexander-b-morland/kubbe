@@ -50,6 +50,24 @@ export function assigneeFor(input: {
   return memberIds[(period + areaIndex) % memberIds.length];
 }
 
+/** How many days after a household is started its people are still arriving. */
+export const GATHERING_DAYS = 7;
+
+/**
+ * Is the household still gathering? Rooms are usually added by whoever starts it, while
+ * they are the only one there, so every first turn is theirs: nobody else exists to give
+ * one to. Pinning those turns when the roommates then join would leave the founder with
+ * every room for the first round. So for the first GATHERING_DAYS a join pins nothing
+ * that is still to do: the rooms are dealt out between everyone who has arrived, each
+ * room starting one person further along. After that, a turn under way never moves.
+ */
+export function stillGathering(createdAt: Date, now: Date): boolean {
+  return now.getTime() - createdAt.getTime() < GATHERING_DAYS * 86_400_000;
+}
+
+/** The name two rooms may not share: without capitals or the spaces around it. */
+export const roomKey = (name: string) => name.trim().toLowerCase();
+
 export type TurnAction = "done" | "undo" | "take" | "give-back";
 export type TurnRefusal = "not-started" | "not-yours" | "already-done" | "not-allowed";
 
