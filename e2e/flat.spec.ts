@@ -440,7 +440,7 @@ test("a happening collects who is in, from Home and the calendar too", async ({ 
   const inAWeek = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
   await ida.getByLabel("What's the plan").fill("Film night");
   await ida.getByLabel("Day").fill(inAWeek);
-  await ida.getByLabel("Time").fill("19:30");
+  await ida.getByLabel("Time", { exact: true }).fill("19:30");
   await ida.getByLabel("Where").fill("Our living room");
   await ida.getByRole("button", { name: "Suggest it" }).click();
   await expect(headline(ida)).toHaveText("1 thing planned");

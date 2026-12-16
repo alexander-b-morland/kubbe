@@ -244,7 +244,7 @@ test("changing the time zone keeps the times on screen", async ({ browser }) => 
   await ida.goto("/happenings");
   await ida.getByLabel("What's the plan").fill("Karaoke");
   await ida.getByLabel("Day").fill(inAWeek);
-  await ida.getByLabel("Time").fill("19:00");
+  await ida.getByLabel("Time", { exact: true }).fill("19:00");
   await ida.getByRole("button", { name: "Suggest it" }).click();
   await expect(seen(ida, "happening").first()).toContainText("19:00");
 
