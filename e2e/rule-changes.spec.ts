@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { createHousehold } from "./setup";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { config } from "dotenv";
 
@@ -29,8 +30,7 @@ async function twoRoommates(browser: Browser, tag: string) {
   const ida = await (await browser.newContext()).newPage();
   await ida.goto("/sign-up");
   await signUp(ida, "Ida", `ida-${tag}`);
-  await ida.getByLabel("Household name").fill("Kollektivet");
-  await ida.getByRole("button", { name: "Create household" }).click();
+  await createHousehold(ida, "Kollektivet");
   await expect(ida).toHaveURL(/\/home$/);
   const code = (await seen(ida, "join-code").innerText()).replace(/\s/g, "");
   const knut = await (await browser.newContext()).newPage();
@@ -244,7 +244,7 @@ test("changing the time zone keeps the times on screen", async ({ browser }) => 
   await ida.goto("/happenings");
   await ida.getByLabel("What's the plan").fill("Karaoke");
   await ida.getByLabel("Day").fill(inAWeek);
-  await ida.getByLabel("Time").fill("19:00");
+  await ida.getByLabel("Time", { exact: true }).fill("19:00");
   await ida.getByRole("button", { name: "Suggest it" }).click();
   await expect(seen(ida, "happening").first()).toContainText("19:00");
 

@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { createHousehold } from "./setup";
 import { expect, test, type Page } from "@playwright/test";
 import { config } from "dotenv";
 
@@ -59,10 +60,9 @@ test("book the shower, with the rules holding between two roommates", async ({ b
   const ida = await (await browser.newContext()).newPage();
   await ida.goto("/sign-up");
   await signUp(ida, "Ida", "ida");
-  await ida.getByLabel("Household name").fill("Kollektivet");
-  await ida.getByRole("button", { name: "Create household" }).click();
+  await createHousehold(ida, "Kollektivet");
   await expect(ida).toHaveURL(/\/home$/);
-  const code = (await ida.getByTestId("join-code").innerText()).replace(/\s/g, "");
+  const code = (await ida.getByTestId("join-code").filter({ visible: true }).innerText()).replace(/\s/g, "");
 
   await ida.getByTestId("band-shower").click();
   await expect(ida).toHaveURL(/\/shower$/);

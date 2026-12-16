@@ -1,17 +1,15 @@
 import { count, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { household, membership, profile, resource, user, removalNotice } from "@/db/schema";
-import { defaultResourcesFor } from "@/lib/booking/defaults";
-import { en, type Translate } from "@/lib/i18n";
+import { cleaningArea, household, membership, profile, resource, user, removalNotice } from "@/db/schema";
 import { generateJoinCode } from "@/lib/join-code";
 import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { AVATAR_NAMES, DEFAULT_AVATAR } from "@/components/avatar/avatars";
 import { MEMBER_COLOURS, nextMemberColour } from "@/lib/member-colours";
 import { lockHousehold } from "@/lib/settings";
-import { dayInZone, isTimeZone } from "@/lib/time";
+import type { SetupPlan } from "@/lib/setup";
+import { dayInZone } from "@/lib/time";
 
 export const MAX_MEMBERS = 20;
-const DEFAULT_TIME_ZONE = "Europe/Oslo";
 
 type PgError = { code?: string; constraint?: string; cause?: unknown };
 
@@ -27,20 +25,14 @@ function isUniqueViolation(error: unknown, constraint: string): boolean {
   return false;
 }
 
-/** The zone a browser reported, if the server knows it. Otherwise the default. */
-export function resolveTimeZone(input: string): string {
-  return isTimeZone(input) ? input : DEFAULT_TIME_ZONE;
-}
-
 export type CreateResult = { ok: true } | { ok: false; reason: "already-member" };
 
-/** Create a household with its default resources and make the creator its admin, in one transaction. */
-export async function createHousehold(
-  userId: string,
-  name: string,
-  timeZone: string,
-  t: Translate = en,
-): Promise<CreateResult> {
+/**
+ * Create a household as the first-time setup planned it (see planSetup, which has
+ * checked every value): its showers and machines, its rooms and chores, what is switched
+ * on, and the creator as its admin, in one transaction.
+ */
+export async function createHousehold(userId: string, plan: SetupPlan, now: Date = new Date()): Promise<CreateResult> {
   // A join code can collide, however rarely: try a few fresh ones.
   for (let attempt = 0; attempt < 5; attempt++) {
     try {
@@ -48,8 +40,9 @@ export async function createHousehold(
         const [created] = await tx
           .insert(household)
           .values({
-            name,
-            timeZone: resolveTimeZone(timeZone),
+            name: plan.name,
+            timeZone: plan.timeZone,
+            extras: plan.extras,
             joinCode: generateJoinCode(),
             createdBy: userId,
           })
@@ -57,7 +50,12 @@ export async function createHousehold(
         await tx
           .insert(membership)
           .values({ householdId: created.id, userId, role: "admin", colour: MEMBER_COLOURS[0] });
-        await tx.insert(resource).values(defaultResourcesFor(created.id, t));
+        await tx.insert(resource).values(plan.resources.map((made) => ({ ...made, householdId: created.id })));
+        if (plan.areas.length > 0) {
+          // Every rota starts today. The day it turns over is changed under Cleaning.
+          const startDay = dayInZone(now, plan.timeZone);
+          await tx.insert(cleaningArea).values(plan.areas.map((area) => ({ ...area, householdId: created.id, startDay })));
+        }
         await tx.delete(removalNotice).where(eq(removalNotice.userId, userId));
       });
       return { ok: true };

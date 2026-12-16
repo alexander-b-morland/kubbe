@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { m } from "@/lib/i18n";
 import { useT } from "@/lib/i18n/client";
 
@@ -41,5 +41,18 @@ export function ShareCode({ code, small = false }: { code: string; small?: boole
     >
       <span aria-live="polite">{t(labels[status])}</span>
     </button>
+  );
+}
+
+const noSubscription = () => () => {};
+
+/** The invite link written out, for reading aloud or copying by hand. */
+export function InviteAddress({ code }: { code: string }) {
+  // The address of this site is only known in the browser.
+  const origin = useSyncExternalStore(noSubscription, () => window.location.origin, () => "");
+  return (
+    <p className="font-semibold break-all" data-testid="invite-link">
+      {origin}/join/{code}
+    </p>
   );
 }

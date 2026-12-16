@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { createHousehold } from "./setup";
 import { expect, test, type Page } from "@playwright/test";
 import { config } from "dotenv";
 
@@ -47,12 +48,11 @@ test("create a household, invite a roommate by link, sign back in", async ({ bro
   await ida.getByRole("button", { name: "Join household" }).click();
   await expect(ida.getByTestId("form-error")).toContainText("No household has that code");
 
-  await ida.getByLabel("Household name").fill("Kollektivet");
-  await ida.getByRole("button", { name: "Create household" }).click();
+  await createHousehold(ida, "Kollektivet");
   await expect(ida).toHaveURL(/\/home$/);
   await expect(ida.getByRole("heading", { level: 1 })).toHaveText("Hi Ida");
   await expect(ida.getByText("Kollektivet", { exact: true })).toBeVisible();
-  const code = (await ida.getByTestId("join-code").innerText()).replace(/\s/g, "");
+  const code = (await ida.getByTestId("join-code").filter({ visible: true }).innerText()).replace(/\s/g, "");
   expect(code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/);
 
   // Sharing copies the invite link and says so.

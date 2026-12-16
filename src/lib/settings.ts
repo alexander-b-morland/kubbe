@@ -11,12 +11,13 @@ import { rememberLeaver } from "@/lib/expenses";
 import { generateJoinCode } from "@/lib/join-code";
 import { MEMBER_COLOURS } from "@/lib/member-colours";
 import { forgetNotices, tell } from "@/lib/notices";
+import { MAX_PER_KIND, SLOT_LENGTHS } from "@/lib/settings-schema";
 import { dayInZone, isTimeZone } from "@/lib/time";
 
 // Database changes behind the Household screen. Callers have already established
 // who is asking and which household they are in (see requireHousehold).
 
-export const SLOT_LENGTHS = [10, 15, 20, 30, 45, 60, 90, 120, 180] as const;
+export { MAX_PER_KIND, SLOT_LENGTHS };
 
 /** What one shower or machine has of its own. The cap and "two in a row" belong to the kind: see setKindRule. */
 export type ResourceSettings = {
@@ -122,8 +123,6 @@ export async function updateResource(
     return { status: "saved", cancelled };
   });
 }
-
-export const MAX_PER_KIND = 6;
 
 type Kind = (typeof DEFAULT_RESOURCES)[number]["kind"];
 
