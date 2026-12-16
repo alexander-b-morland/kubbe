@@ -10,6 +10,10 @@ import { getHousemate, PICKS, QUESTIONS } from "@/lib/profile";
 import { requireHousehold } from "@/lib/session";
 import { removeMemberAction } from "../settings/actions";
 import { ProfileForm } from "./profile-form";
+import { PushSwitch } from "@/components/push/push-switch";
+import { SignOutButton } from "@/components/push/sign-out-button";
+import { pushConfig } from "@/lib/push/config";
+import { getChoices } from "@/lib/push/service";
 import { getT } from "@/lib/i18n/server";
 
 // This screen depends on who is signed in, so it is rendered per request.
@@ -31,6 +35,9 @@ export default async function ProfilePage() {
   // What leaving would do, said beside the question.
   const leaving = alone ? undefined : (await leavingFor(household.id, [user.id], new Date())).get(user.id);
   const admin = membership.role === "admin";
+  // Offered only where reminders are set up (the VAPID keys). Otherwise the screen is as it was.
+  const push = pushConfig();
+  const choices = push ? await getChoices(user.id) : { dinners: true, cleaning: true };
   // Colours the others have: shown as theirs, so nobody picks a roommate's by accident.
   const taken = members.filter((member) => member.userId !== user.id).map((member) => ({ colour: member.colour, name: member.name }));
 
@@ -60,6 +67,15 @@ export default async function ProfilePage() {
         {t("See your profile as others do")}
       </Link>
 
+      {push ? (
+        <section aria-labelledby="reminders-heading" className="flex flex-col gap-3 border-t-2 border-ink/15 pt-6">
+          <h2 id="reminders-heading" className="type-display text-3xl">
+            {t("Reminders")}
+          </h2>
+          <PushSwitch publicKey={push.publicKey} choices={choices} />
+        </section>
+      ) : null}
+
       <section aria-labelledby="account-heading" className="flex flex-col gap-3 border-t-2 border-ink/15 pt-6">
         <h2 id="account-heading" className="type-display text-3xl">
           {t("Your account")}
@@ -71,11 +87,9 @@ export default async function ProfilePage() {
           <h3 className="text-sm font-semibold">Language / Språk</h3>
           <LanguageSwitch />
         </div>
-        <form action={signOut}>
-          <button type="submit" className={link}>
-            {t("Sign out")}
-          </button>
-        </form>
+        <SignOutButton signOut={signOut} className={link}>
+          {t("Sign out")}
+        </SignOutButton>
         <div data-testid="sign-out-everywhere">
           <ActionButton
             look="link"
