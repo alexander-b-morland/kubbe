@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { neon } from "@neondatabase/serverless";
 import { createHousehold } from "./setup";
 import { expect, test, type Page } from "@playwright/test";
@@ -16,6 +17,17 @@ async function signUp(page: Page, name: string, who: string) {
   await page.getByLabel("Email").fill(email(who));
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
+}
+
+/**
+ * A household less than a week old hands a newcomer part of the first round, so the test
+ * that is about turns already under way staying put first makes its household older.
+ */
+function ageHousehold(name: string) {
+  execFileSync(process.execPath, [
+    "e2e/query.mjs",
+    `update household set created_at = now() - interval '30 days' where name = '${name}' and created_by in (select id from "user" where email like 'e2e-%@kubbe.test')`,
+  ]);
 }
 
 // The way around: four tabs, and every area as a tile on Home.
@@ -66,6 +78,7 @@ test("rooms go round between roommates, and turns can be done or taken over", as
   await expect(headline(ida)).toHaveText("2 turns are yours");
 
   // --- A second person joins. Turns already under way stay with whoever has them ---
+  ageHousehold("Kollektivet");
   const knut = await (await browser.newContext()).newPage();
   await knut.goto(`/join/${code}`);
   await expect(knut.getByRole("heading", { level: 1 })).toHaveText("You're invited to Kollektivet");

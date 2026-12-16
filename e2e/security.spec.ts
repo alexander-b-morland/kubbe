@@ -100,9 +100,9 @@ test("signing out ends the session on the very next request, and everywhere when
   await thief.addCookies(copied);
   const stolen = await thief.newPage();
   await stolen.goto("/home");
-  await expect(stolen).toHaveURL(/\/sign-in$/);
+  await expect(stolen).toHaveURL(/\/sign-in(\?next=.*)?$/);
   await stolen.goto("/board");
-  await expect(stolen).toHaveURL(/\/sign-in$/);
+  await expect(stolen).toHaveURL(/\/sign-in(\?next=.*)?$/);
 
   // --- Signed in on a phone and a laptop: "Sign out everywhere" ends both ---
   const phone = ida;
@@ -117,9 +117,9 @@ test("signing out ends the session on the very next request, and everywhere when
   await button(phone, "Sign out on every phone and computer, this one too?").click();
   await expect(phone).toHaveURL(/\/$/);
   await laptop.goto("/home");
-  await expect(laptop).toHaveURL(/\/sign-in$/);
+  await expect(laptop).toHaveURL(/\/sign-in(\?next=.*)?$/);
   await phone.goto("/home");
-  await expect(phone).toHaveURL(/\/sign-in$/);
+  await expect(phone).toHaveURL(/\/sign-in(\?next=.*)?$/);
 });
 
 test("what someone has claimed or bought on the shopping list is theirs to remove", async ({ browser }) => {
@@ -141,8 +141,8 @@ test("what someone has claimed or bought on the shopping list is theirs to remov
   // --- Ida says she will buy the milk. Knut's screen is a moment old: the server refuses ---
   await button(ida, "I'll buy it: Oat milk").click();
   await expect(items(ida).filter({ hasText: "Oat milk" })).toContainText("You'll buy it.");
+  // Removing asks nothing first any more, so the refusal comes straight back.
   await button(knut, "Remove: Oat milk").click();
-  await button(knut, "Take Oat milk off the list?").click();
   await expect(alert(knut)).toContainText("Someone else is buying that, or has bought it. Ask them or an admin to take it off.");
   await ida.reload();
   await expect(items(ida).filter({ hasText: "Oat milk" })).toBeVisible();
@@ -155,7 +155,6 @@ test("what someone has claimed or bought on the shopping list is theirs to remov
 
   // --- What is free he removes ---
   await button(knut, "Remove: Bread").click();
-  await button(knut, "Take Bread off the list?").click();
   await expect(items(knut).filter({ hasText: "Bread" })).toHaveCount(0);
 
   // --- Whoever claimed it removes it, and so does an admin for someone else's ---
@@ -163,10 +162,8 @@ test("what someone has claimed or bought on the shopping list is theirs to remov
   await expect(items(knut).filter({ hasText: "Soap" })).toContainText("You'll buy it.");
   await ida.reload();
   await button(ida, "Remove: Soap").click();
-  await button(ida, "Take Soap off the list?").click();
   await expect(items(ida).filter({ hasText: "Soap" })).toHaveCount(0);
   await button(ida, "Remove: Oat milk").click();
-  await button(ida, "Take Oat milk off the list?").click();
   await expect(headline(ida)).toHaveText("Nothing to buy");
 });
 
