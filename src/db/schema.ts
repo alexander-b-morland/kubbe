@@ -264,8 +264,10 @@ export const profile = pgTable("profile", {
   /** One of the drawn avatars in src/components/avatar. */
   avatar: text("avatar").notNull().default("trout"),
   bio: text("bio").notNull().default(""),
-  /** What this person does not eat. Used when suggesting dinners. */
+  /** What this person would rather not eat. Used when suggesting dinners. */
   avoids: text("avoids").notNull().default(""),
+  /** What would make this person ill. Shown loudly to whoever cooks, before the preferences. */
+  allergies: text("allergies").notNull().default(""),
   /** Answers to the fun questions, by question key. */
   answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
   /** The language this person reads the app in: "en" or "nb". */
@@ -620,6 +622,39 @@ export const shoppingItem = pgTable(
     createdAt: createdAt(),
   },
   (table) => [index("shopping_item_household_idx").on(table.householdId, table.createdAt)],
+);
+
+/**
+ * A shopping item somebody just took off the list, kept for a short while so "Undo" can
+ * put it back exactly as it was: same id, same claim, same tick, same dinner. The row
+ * leaves `shopping_item` for real, so nothing that reads the list has to know about
+ * removed things. See removeItem and restoreItem in src/lib/shopping.ts.
+ */
+export const removedShoppingItem = pgTable(
+  "removed_shopping_item",
+  {
+    /** The item's own id. */
+    id: uuid("id").primaryKey(),
+    householdId: uuid("household_id")
+      .notNull()
+      .references(() => household.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    addedBy: text("added_by").references(() => user.id, { onDelete: "set null" }),
+    claimedBy: text("claimed_by").references(() => user.id, { onDelete: "set null" }),
+    boughtAt: timestamp("bought_at", { withTimezone: true }),
+    boughtBy: text("bought_by").references(() => user.id, { onDelete: "set null" }),
+    /** The dinner ingredient it was for. Gone (null) if the dish was changed meanwhile. */
+    ingredientId: uuid("ingredient_id").references(() => dishIngredient.id, { onDelete: "set null" }),
+    /** Whether it was a dinner's ingredient when it was removed, whatever became of the ingredient. */
+    forDinner: boolean("for_dinner").notNull().default(false),
+    /** When the item itself was first put on the list. */
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    removedBy: text("removed_by")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    removedAt: timestamp("removed_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("removed_shopping_item_household_idx").on(table.householdId, table.removedAt)],
 );
 
 // ---------------------------------------------------------------------------
