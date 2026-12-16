@@ -272,6 +272,9 @@ export const profile = pgTable("profile", {
   answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
   /** The language this person reads the app in: "en" or "nb". */
   locale: text("locale").notNull().default("en"),
+  /** Which reminders this person wants, on the phones and computers they switched them on for. */
+  remindDinners: boolean("remind_dinners").notNull().default(true),
+  remindCleaning: boolean("remind_cleaning").notNull().default(true),
 });
 
 // ---------------------------------------------------------------------------
@@ -689,6 +692,53 @@ export const notice = pgTable(
   },
   (table) => [index("notice_user_idx").on(table.userId, table.createdAt)],
 );
+
+// ---------------------------------------------------------------------------
+// Reminders, sent as web push. See src/lib/push.
+// ---------------------------------------------------------------------------
+
+/**
+ * One browser on one phone or computer that asked to be reminded. The endpoint is the
+ * address the browser's push service gave it: anyone holding it together with the two
+ * keys can send to that browser, so none of the three is ever logged or shown.
+ */
+export const pushSubscription = pgTable(
+  "push_subscription",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    endpoint: text("endpoint").notNull().unique(),
+    p256dh: text("p256dh").notNull(),
+    auth: text("auth").notNull(),
+    createdAt: createdAt(),
+    /** The last time the push service took a message for it. */
+    lastOkAt: timestamp("last_ok_at", { withTimezone: true }),
+  },
+  (table) => [index("push_subscription_user_idx").on(table.userId)],
+);
+
+/** A reminder that has gone out, so that it never goes out twice. The key says which: "dinner:<id>:cook". */
+export const reminderSent = pgTable(
+  "reminder_sent",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    key: text("key").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.key] }), index("reminder_sent_at_idx").on(table.sentAt)],
+);
+
+/** One row: when the reminders were last worked out, and how long before that the time before. */
+export const reminderRun = pgTable("reminder_run", {
+  id: integer("id").primaryKey(),
+  ranAt: timestamp("ran_at", { withTimezone: true }).notNull(),
+  /** Seconds between the two runs before this one. Null until there have been two. */
+  gapSeconds: integer("gap_seconds"),
+});
 
 export type Household = typeof household.$inferSelect;
 export type Membership = typeof membership.$inferSelect;
