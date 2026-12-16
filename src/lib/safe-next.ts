@@ -21,6 +21,7 @@ const INVITE = /^\/join\/[A-Za-z0-9]{1,12}$/;
 /** The tabs and the areas, and the screens below them that have no id in their address. */
 const SCREENS: ReadonlySet<string> = new Set([
   "/home",
+  "/home/changes",
   "/calendar",
   "/settings",
   "/settings/rules",

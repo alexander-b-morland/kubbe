@@ -29,7 +29,8 @@ import { listToBuy } from "@/lib/shopping";
 import { listNames } from "@/lib/names";
 import { timeAgo, addDays, dayInZone, daysBetween, describeDay, minutesInZone, shortDate } from "@/lib/time";
 import { ActionButton } from "@/components/ui/action-button";
-import { describeNotice, listNotices } from "@/lib/notices";
+import { NoticeRow } from "@/components/notices/notice-row";
+import { describeGroup, describeNotice, groupNotices, listUnseen } from "@/lib/notices";
 import { noticesSeenAction } from "./actions";
 import { ShareCode } from "./share-code";
 import { getT } from "@/lib/i18n/server";
@@ -63,7 +64,7 @@ export default async function HomePage() {
     on("shopping") || on("dinner") ? listToBuy(household.id) : [],
     on("expenses") ? listExpenses(household.id, now) : [],
     on("expenses") ? listFormerMembers(household.id) : [],
-    listNotices(household.id, user.id),
+    listUnseen(household.id, user.id),
   ]);
   const people = new Map<string, PersonLike>(members.map((member) => [member.userId, member]));
   // A debt with someone who moved out still carries their name.
@@ -74,10 +75,9 @@ export default async function HomePage() {
   const shortNote = (text: string) => (text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text);
 
   // What happened to this person while they were not looking, until they say "Got it".
-  const news = notices
-    .filter((notice) => !notice.seenAt)
-    .map((notice) => ({ ...notice, sentence: describeNotice(notice, nameOf, t) }))
-    .filter((notice) => notice.sentence !== null);
+  // A few are each said in full; many about the same thing become one line with a count.
+  const news = groupNotices(notices);
+  const newsIds = news.flatMap((line) => (line.type === "one" ? [line.notice.id] : line.notices.map((notice) => notice.id)));
 
   // With several showers or machines, the tile speaks for all of them.
   const showers = on("shower") ? resources.filter((resource) => resource.kind === "shower" && resource.enabled) : [];
@@ -244,30 +244,36 @@ export default async function HomePage() {
             {t("Since you last looked")}
           </h2>
           <ul className="flex flex-col">
-            {news.map((notice) => {
-              const actor = notice.actorId ? people.get(notice.actorId) : undefined;
+            {news.map((line) => {
+              // A group speaks with the face and the time of the newest thing in it, and leads to the full list.
+              const newest = line.type === "one" ? line.notice : line.notices[0];
               return (
-                <li key={notice.id} data-testid="notice" data-kind={notice.kind} className="flex items-start gap-3 border-b-2 border-ink/15 py-3">
-                  {actor ? <Avatar avatar={actor.avatar} colour={actor.colour} className="size-9 shrink-0" /> : null}
-                  <div className="flex min-w-0 flex-col">
-                    {notice.href ? (
-                      <Link href={notice.href} className={`rounded text-lg font-semibold break-words underline-offset-4 hover:underline ${ring}`}>
-                        {notice.sentence}
-                      </Link>
-                    ) : (
-                      <span className="text-lg font-semibold break-words">{notice.sentence}</span>
-                    )}
-                    <span className="text-ink-soft">{timeAgo(notice.createdAt, now, timeZone, t)}</span>
-                  </div>
-                </li>
+                <NoticeRow
+                  key={newest.id}
+                  kind={line.type === "one" ? newest.kind : `group-${line.topic}`}
+                  actor={newest.actorId ? people.get(newest.actorId) : undefined}
+                  sentence={line.type === "one" ? (describeNotice(newest, nameOf, t) ?? "") : describeGroup(line.topic, line.notices.length, t)}
+                  href={line.type === "one" ? newest.href : "/home/changes"}
+                  when={timeAgo(newest.createdAt, now, timeZone, t)}
+                />
               );
             })}
           </ul>
-          <ActionButton align="start" action={noticesSeenAction.bind(null, news.map((notice) => notice.id))}>
-            {t("Got it")}
-          </ActionButton>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <ActionButton align="start" action={noticesSeenAction.bind(null, newsIds)}>
+              {t("Got it")}
+            </ActionButton>
+            <Link href="/home/changes" className={more}>
+              {t("Everything that changed")}
+            </Link>
+          </div>
         </section>
-      ) : null}
+      ) : (
+        // Nothing new: the way to what was said before stays, quietly.
+        <Link href="/home/changes" data-testid="changes-link" className={`-my-4 min-h-11 w-fit items-center rounded text-ink-soft underline underline-offset-4 flex ${ring}`}>
+          {t("Nothing new since you last looked. See what changed lately")}
+        </Link>
+      )}
 
       {/* On a phone the order is what needs you first: to-do, money, the week, then the flat and the board. */}
       <div className="flex flex-col gap-8 lg:grid lg:grid-cols-[1.7fr_1fr] lg:items-start lg:gap-10">

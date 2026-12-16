@@ -1,6 +1,7 @@
 import { AppNav } from "@/components/app-nav";
 import { UndoToast } from "@/components/ui/undo-toast";
 import { areasFor } from "@/lib/areas";
+import { countUnseen } from "@/lib/notices";
 import { requireHousehold } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
 
@@ -12,7 +13,9 @@ import { getT } from "@/lib/i18n/server";
 export default async function AppLayout({ children }: LayoutProps<"/">) {
   const t = await getT();
   // The side column lists the areas this household uses.
-  const { household } = await requireHousehold();
+  const { user, household } = await requireHousehold();
+  // How many things changed that this person has not seen: a number on the Home tab.
+  const news = await countUnseen(household.id, user.id);
   const areas = areasFor(household).map(({ key, name, href, art, band }) => ({ key, name, href, art, band }));
   return (
     <>
@@ -22,7 +25,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       >
         {t("Skip to the content")}
       </a>
-      <AppNav areas={areas} />
+      <AppNav areas={areas} news={news} />
       <div id="content" className="min-h-dvh pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pl-56">
         {children}
       </div>
