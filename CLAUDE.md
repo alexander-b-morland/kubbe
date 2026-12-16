@@ -37,6 +37,7 @@ Approved 2026-11-15.
 - Better Auth (email and password for now), storing users and sessions in the same database. Config in `src/lib/auth.ts`.
 - Zod for input validation
 - Anthropic SDK (`@anthropic-ai/sdk`) for dinner help from Claude: ideas for a dinner, and what a dish needs. The model is Claude Sonnet 5.5 (`claude-sonnet-5-5`), the owner's choice. Optional: without `ANTHROPIC_API_KEY` the answers come from a built-in cookbook.
+- `web-push` (and `@types/web-push`) for reminders on people's phones. It signs (VAPID) and encrypts the message; the request itself is an ordinary `fetch`. Chosen over hand-written crypto, which is easy to get subtly wrong and cannot be tested here against real push services. Optional: see Reminders.
 - Vitest for unit tests (`src/**/*.test.ts`), Playwright for end-to-end tests (`e2e/`), driving the Edge that ships with Windows
 - Animation is plain CSS so far. Motion is agreed for later if CSS is not enough; it is not installed.
 
@@ -64,6 +65,8 @@ Package manager is npm. Keep this list current as scripts are added.
 - `.env.development.local` and `.env.production.local` hold the local auth secret. They survive a pull.
 - `.env.example` lists every variable the app needs, with empty values. `src/lib/env.ts` checks them at startup.
 - `ANTHROPIC_API_KEY` is the one optional variable. The owner adds it himself with `npx vercel env add ANTHROPIC_API_KEY`; it is never pasted into chat or committed.
+- Four more are optional and belong together: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (`mailto:` or `https:`) and `CRON_SECRET` (at least 16 characters). Without the three VAPID values nothing is offered under You and nothing is sent. Without `CRON_SECRET` the reminders route sends nothing. Their shape is checked in `src/lib/push/config.ts`, never at startup, so a typo switches reminders off and does not stop the app. Generate the keys with `npx web-push generate-vapid-keys`.
+- To try reminders locally: put the four values in `.env.development.local`, restart the dev server, switch reminders on under You, then call the route by hand: `curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/reminders`. `e2e/push.spec.ts` runs its second half when the keys are there.
 - There is one database for local work, previews and production. End-to-end tests therefore run against it: they only create accounts ending in `@kubbe.test` and delete them afterwards. Move local work to its own Neon branch before real users arrive.
 
 ## Where things live
@@ -90,6 +93,10 @@ Package manager is npm. Keep this list current as scripts are added.
 - `src/lib/calendar.ts` (pure: what each day holds, month sheets), `src/lib/calendar-service.ts` (loads a stretch of days), `src/components/calendar/agenda.tsx` (`AgendaItem`, and `AnswerButtons` for "I'm in" and "Can't").
 - `src/components/avatar`: the drawn avatars, and `Person` and `Faces` for showing who something belongs to. `src/components/board/sticky.tsx`: a note on the whiteboard, with who and when, the red cross (`TakeDown`) and the thumbs-up (`ThumbsUp`) from `note-buttons.tsx`. `src/components/ui/strike.tsx`: `Struck`, the pen line through something done.
 - `src/lib/i18n`: the two languages. `index.ts` (the translator, `m`), `nb.ts` (the Norwegian table), `server.ts` (`getT`, the cookie, the saved choice), `client.tsx` (`useT`, `LocaleProvider`), `actions.ts` (the switch), `keys.ts` (finds every text in the source, for the test). `src/components/language-switch.tsx` is the switch.
+- `src/lib/push`: reminders. `due.ts` (pure: what is due for whom, when, and the sentence), `config.ts` (the keys, `CRON_SECRET`, `isPushEndpoint`), `send.ts` (one message to one push service), `service.ts` (subscriptions, and `runReminders`, which works out, claims and sends), `actions.ts` (the server actions behind the switch under You).
+- `src/app/api/cron/reminders/route.ts`: the one route handler. `vercel.json` schedules it.
+- `src/components/push`: `PushSwitch`, the "Reminders" section under You, and `SignOutButton`, which gives up that device's subscription before signing out.
+- `public/sw.js`: the service worker. It shows a pushed reminder and opens the right screen when pressed. It caches nothing.
 - `design/logo/generate.mjs`: source of the logo, the logo data file and the app icons.
 
 ## Rules that must hold
@@ -115,6 +122,11 @@ Package manager is npm. Keep this list current as scripts are added.
 - **The client address comes from Vercel's own header.** `clientAddress()` reads `x-vercel-forwarded-for` (then `x-real-ip`, then `x-forwarded-for`) on Vercel only. Vercel documents that it overwrites `x-forwarded-for` "to prevent IP spoofing", and that the `x-vercel-` one stays right behind a proxy (https://vercel.com/docs/headers/request-headers). Off Vercel nothing vouches for these headers.
 - **Redirects after signing in go through `safeNextPath`,** which accepts an invite link or one of the app's own screens from a fixed list in `src/lib/safe-next.ts`, with only the query values those screens read; the answer is rebuilt from checked parts. A new screen that should survive signing in is added to that list. Never redirect to a path taken from the URL any other way. `src/proxy.ts` passes the asked-for address on in the `x-kubbe-path` header and `requireUser` sends it through `signInPathFor`.
 - **There is no public auth route.** All sign-in and sign-up goes through server actions, which validate and rate limit. Google sign-in will need `/api/auth` back: when adding it, also add name validation in the auth library's database hooks and database-backed rate limiting there.
+- **There is exactly one route handler: `GET /api/cron/reminders`.** It is the only address called by a machine. It needs `Authorization: Bearer $CRON_SECRET` (Vercel Cron sends it), takes no other input and answers with counts only. No secret set: 200 `{push:"off"}`. A wrong or missing header: 401. A secret but no keys: 200 off. Keep it that way: no input but the header, nothing but counts out. Another route handler needs the same care as the auth route above.
+- **A reminder goes out once.** `reminder_sent` has a row per person and key (`dinner:<id>:cook`, `clean:<areaId>:<period>:start`). The row is inserted before sending and only the run that inserted it sends. If no push service took the message and none said "gone", the row is removed so the next run tries again. Do not send a reminder any other way.
+- **The server posts only to push services.** A subscription's endpoint comes from the browser, so `isPushEndpoint` allows only known hosts over https, on save and again on send. Without it anyone could make the server call an address of their choosing. Outside production `http://127.0.0.1` is also allowed, for the tests' stand-in push service.
+- **Endpoints and keys are never logged.** Not in errors, not in counts. A failure says that it failed.
+- **Reminders are optional.** No startup error, no missing-variable failure. `src/lib/push/config.ts` checks the shape and returns null, and everything else treats null as off. The public key reaches the browser as a prop from the You screen, not as a `NEXT_PUBLIC_` variable, so changing it needs no rebuild.
 - **The shopping list follows the dinner.** Every change to a dinner, its dishes or ingredients ends with `syncShopping` in the same transaction. Do not insert or delete a dinner's shopping items anywhere else.
 - **Nobody is in for a dinner until they say so.** Whoever plans one chooses whether they are in themselves; everyone else answers (`dinner_reply`). Cooking or cleaning up makes you in; saying no releases both.
 - **Dinner ideas never send names.** `ideas.ts` gets a head count, the "I don't eat" texts, the allergies (also as texts) and dish names. What comes back is cut to size and shown; it is stored only when someone puts it to the vote. Asking is rate limited per person, per household and for the whole app, and `max_tokens` is kept low, because each answer costs money.
@@ -265,6 +277,16 @@ English and Norwegian (bokmål), since 2026-11-19. One switch changes the whole 
 - **Names given at creation are data.** A new household's "Dusj" and "Vaskemaskin" are named in the language of whoever starts it and stay that way for everyone. So do the descriptions of expenses made from the shopping list.
 - Not translated: the titles in the browser tab, the text in the web app manifest, and the built-in cookbook's own text (its answers are translated, see above).
 
+## Reminders
+
+Web push, since 2026-12-16. Optional, and off until the keys are set (see Environment). Under You, "Reminders" has "Remind me on this phone" (or "this computer"), two boxes (dinners, cleaning turns; saved on `profile`, they apply to all of a person's devices), "Send me one to try" and "Stop reminding me on this phone". An iPhone or iPad without the app on the Home Screen gets an explanation of how to add it. The service worker is registered only when someone switches reminders on.
+
+- **What is reminded.** Whoever cooks, 3 hours before. Everyone else who is in, and whoever cleans up, 1 hour before. Someone who has not answered, at 18:00 the day before, and only if somebody is in, so a fixed dinner day nobody has touched asks nobody. A cleaning turn at 09:00 on its first day (not if they took it over themselves) and at 09:00 on its last day if it is not done (a one-day chore only once). All times are in the household's time zone, the text in the reader's saved language. A message holds only the names of the household, dish and room. The rules are pure functions in `src/lib/push/due.ts`.
+- **How often the route is called decides the precision.** Nothing is hard-coded. A run sends what falls due before the next run is expected, and expects the next run as far away as the longer of the last two gaps (`lookAhead`, kept in `reminder_run`). Once a day gives one morning message with the day's reminders; every 10 minutes gives each at its time. Several reminders for one person in one run are one message that opens Home. At night (22:00 to 07:00 household time) a reminder waits for the morning, unless the next run would be too late.
+- **Schedule.** `vercel.json` has `0 6 * * *` (UTC: 07:00 in Norway in winter, 08:00 in summer), which is what the Hobby plan allows: once a day, at some point within that hour. The hour is chosen for Norway; a household far away gets it at night. A finer schedule needs Pro.
+- **Subscriptions.** One belongs to a person on one browser (`push_subscription`, endpoint unique; at most 10 a person). Subscribing on a browser someone else used moves it to the new person. "Sign out" on a device gives up that device's subscription. "Sign out everywhere" deletes all of the person's. Leaving a household keeps them, since they belong to the person, and nothing is sent to someone with no household. A push service answering 404 or 410 deletes the subscription.
+- **Tests.** Unit tests in `src/lib/push/*.test.ts` and the route test (`send.test.ts` verifies the VAPID signature and decrypts the body). `e2e/push.spec.ts` has two halves: without keys, and with keys, where the browser's `pushManager.subscribe` is replaced by a stand-in pointing at a local server that decrypts what arrives, because a headless browser has no push service. A real phone showing a notification has not been tested.
+
 ## Fifth PR: correctness and polish (2026-12-16)
 
 - Stale actions say what happened; duplicate room names and impossible dates are refused; invisible text is stripped.
@@ -318,7 +340,7 @@ He tested the second round and sent one long message. Tick each off as it ships.
 - [x] **Claude Sonnet 5.5** as the model. His limits stand: 20 a day per person, 40 per household, 300 for the app.
 - [x] **Ten test roommates** in two flats of five, as sub-agents on Claude Opus 5.5, using the app and reporting through their two admins. Done 2026-11-18 and 19: about 190 findings, fixed except what is listed under "Open items" as from the test roommates.
 - [x] **Norwegian:** one switch for the whole app, and Claude's ideas in Norwegian too.
-- [ ] **Reminders.** He asked how; web push needs no domain. Not built yet.
+- [x] **Reminders.** Web push, for dinners and cleaning turns. Needs the keys in Vercel; see Reminders.
 
 ## Open items
 
@@ -329,11 +351,14 @@ Needs the owner:
 - `ANTHROPIC_API_KEY` is in Vercel for Production since 2026-11-18. It is not set for Development, so locally the cookbook answers; check Claude on the live site.
 - Google sign-in. He wants to be walked through the Google Cloud setup step by step. Before turning it on, check how the auth library links a Google login to an existing password account whose email was never verified.
 - A domain, then email sending. Password reset and verified addresses depend on it. Until then a forgotten password cannot be recovered, and sign-up tells you whether an email already has an account.
+- Reminders: set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` and `CRON_SECRET` in Vercel (see `.env.example`). On the Hobby plan the cron runs once a day, so reminders arrive as one morning message; a finer schedule in `vercel.json` needs Pro.
+- Check a reminder on a real phone. Only the server side is tested.
 - A separate Neon branch for local work and tests. The browser tests run against the live database. The database is in US East while the users are in Norway; an EU region would also make local work much faster.
 
 Can be built any time:
 
-- Reminders (web push), repeating bookings.
+- Repeating bookings.
+- Push for the change feed's notices (off by default), reminders for bookings ("your shower slot starts in ten minutes", which needs a finer schedule than Hobby gives), and choosing the times of reminders.
 - What is left of "what changed since you last looked": a quieter section for ordinary shared activity (who booked, who answered, what was added), which needs a "last looked" time per person, and notices for repayments that confirm themselves after 7 days (nothing runs when the days pass).
 - Norwegian for the browser tab titles. Have a Norwegian speaker read the whole app once: the table was written in one go and checked only in screenshots.
 - From the test roommates, asked for but not built:

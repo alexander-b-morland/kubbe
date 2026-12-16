@@ -174,7 +174,7 @@ The browser tests use the Edge that ships with Windows. They create accounts end
 
 ### Deploying
 
-Push to `main` and Vercel builds it. The production environment needs `DATABASE_URL` (set by the Neon integration) and `BETTER_AUTH_SECRET`. `ANTHROPIC_API_KEY` is optional: with it, dinner ideas come from Claude. Run `npm run db:migrate` against the production database after a migration is added.
+Push to `main` and Vercel builds it. The production environment needs `DATABASE_URL` (set by the Neon integration) and `BETTER_AUTH_SECRET`. `ANTHROPIC_API_KEY` is optional: with it, dinner ideas come from Claude. Reminders are optional too: they need `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (make the keys with `npx web-push generate-vapid-keys`) and `CRON_SECRET`, as listed in `.env.example`. On Vercel's free plan they go out once a morning. Run `npm run db:migrate` against the production database after a migration is added.
 
 To run the browser tests against a deployed site instead of your machine, set `E2E_BASE_URL`, for example `E2E_BASE_URL=https://your-site.example npm run test:e2e`.
 
@@ -199,7 +199,7 @@ The look is deliberate, and recorded in [CLAUDE.md](CLAUDE.md):
 
 - **Google sign-in.** Needs credentials from a Google Cloud project.
 - **Password reset and verified email addresses.** Both need the app to send email, which needs a domain. Until then a forgotten password cannot be recovered, which is why password fields have a Show button.
-- **Reminders.** For example "your wash is done" or "your shower slot starts in ten minutes".
+- **More reminders.** Dinners and cleaning turns are reminded on people's phones (web push) once the keys are set. Booking reminders, such as "your shower slot starts in ten minutes", are still an idea.
 - **Repeating bookings.** For example the same shower slot every weekday.
 - **A separate database for local work and tests.**
 - **An admin cancelling someone else's booking,** for the roommate who booked and then left town.
