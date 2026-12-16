@@ -51,8 +51,17 @@ test("one switch turns the whole app Norwegian, and it follows the account", asy
   await page.getByLabel("Passord", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Opprett konto" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Hei Ida. Hvor bor du?");
+  await page.getByRole("link", { name: "Sett opp et kollektiv" }).click();
   await page.getByLabel("Navn på kollektivet").fill("Kollektivet");
+  for (const number of [2, 3, 4, 5]) {
+    await page.getByRole("button", { name: "Neste" }).click();
+    await expect(page.getByTestId("setup-step").filter({ visible: true })).toHaveText(`Steg ${number} av 5`);
+    // Start without rooms, so the cleaning steps below begin with an empty rota.
+    if (number === 4) for (const room of ["Bad", "Kjøkken", "Stue"]) await page.getByLabel(room, { exact: true }).uncheck();
+  }
   await page.getByRole("button", { name: "Opprett kollektiv" }).click();
+  await expect(page).toHaveURL(/\/onboarding\/invite$/);
+  await page.getByRole("link", { name: "Gå til Hjem" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Hei Ida");
   // The tab bar too.

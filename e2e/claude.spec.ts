@@ -1,4 +1,5 @@
 import { neon } from "@neondatabase/serverless";
+import { createHousehold } from "./setup";
 import { expect, test, type Page } from "@playwright/test";
 import { config } from "dotenv";
 
@@ -26,8 +27,7 @@ test("Claude suggests dishes and what a dish needs", async ({ page }) => {
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password", { exact: true }).fill("correct-horse-battery");
   await page.getByRole("button", { name: "Create account" }).click();
-  await page.getByLabel("Household name").fill("Kollektivet");
-  await page.getByRole("button", { name: "Create household" }).click();
+  await createHousehold(page, "Kollektivet");
   await expect(page).toHaveURL(/\/home$/);
 
   // Someone at the table does not eat meat or fish: the ideas must respect that.
