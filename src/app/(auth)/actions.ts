@@ -10,7 +10,8 @@ import { joinHousehold } from "@/lib/households";
 import { getLocale, getT, rememberLocale, savedLocale, saveLocale } from "@/lib/i18n/server";
 import { isJoinCode, normaliseJoinCode } from "@/lib/join-code";
 import { allowAll, allowAttempt, clientAddress, signInLimits, tooManyAttempts } from "@/lib/rate-limit";
-import { safeNextPath } from "@/lib/session";
+import { removeSubscriptionsOf } from "@/lib/push/service";
+import { getUser, safeNextPath } from "@/lib/session";
 import { line } from "@/lib/text";
 import { problemIn } from "@/lib/validation";
 
@@ -115,6 +116,9 @@ export async function signOut() {
  * this one included. For a phone that was lost, or a shared computer left signed in.
  */
 export async function signOutEverywhere(): Promise<FormState> {
+  // Every phone and computer: none of them is reminded any more either.
+  const user = await getUser();
+  if (user) await removeSubscriptionsOf(user.id);
   try {
     await auth.api.revokeSessions({ headers: await headers() });
   } catch (error) {

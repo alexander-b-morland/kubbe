@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
           { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         ],
       },
+      // The service worker (reminders) is always fetched fresh, so a change to it arrives.
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache, no-store, must-revalidate" }] },
     ];
   },
   // "Flat" used to be a hub for dinner, shopping and the rest. Each of those is a tile on
