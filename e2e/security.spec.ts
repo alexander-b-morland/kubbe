@@ -300,9 +300,10 @@ test("whoever's role changed is told on Home", async ({ browser }) => {
   await ida.getByRole("button", { name: "Make Knut admin" }).click();
   await button(ida, "Make Knut an admin? They can then change rules and remove people.").click();
   await expect(ida.getByRole("button", { name: "Remove Knut as admin" })).toBeVisible();
-  // Ida did it herself, so she is told nothing.
+  // Ida did it herself, so she is told nothing about it: only that Knut moved in.
   await ida.goto("/home");
-  await expect(notices(ida)).toHaveCount(0);
+  await expect(seen(ida, "notice")).toHaveCount(1);
+  await expect(seen(ida, "notice")).toHaveAttribute("data-kind", "member-joined");
   await knut.goto("/home");
   await expect(notices(knut).getByRole("heading")).toHaveText("Since you last looked");
   await expect(seen(knut, "notice")).toHaveCount(1);
@@ -318,16 +319,18 @@ test("whoever's role changed is told on Home", async ({ browser }) => {
   await button(knut, "Stop Ida being an admin?").click();
   await expect(knut.getByRole("button", { name: "Make Ida admin" })).toBeVisible();
   await ida.goto("/home");
-  await expect(seen(ida, "notice")).toContainText("Knut took away your admin role. You can no longer change the rules or who lives here.");
-  // It stays until she says she has seen it.
+  const demoted = seen(ida, "notice").and(ida.locator('[data-kind="made-member"]'));
+  await expect(demoted).toContainText("Knut took away your admin role. You can no longer change the rules or who lives here.");
+  // It stays until she says she has seen it (beside the one about Knut moving in).
   await ida.reload();
-  await expect(seen(ida, "notice")).toHaveCount(1);
+  await expect(demoted).toHaveCount(1);
+  await expect(seen(ida, "notice")).toHaveCount(2);
 
   // --- In Norwegian too ---
   await ida.context().addCookies([{ name: "kubbe-locale", value: "nb", url: ida.url() }]);
   await ida.reload();
   await expect(notices(ida).getByRole("heading")).toHaveText("Siden sist");
-  await expect(seen(ida, "notice")).toContainText("Knut tok fra deg adminrollen.");
+  await expect(seen(ida, "notice").and(ida.locator('[data-kind="made-member"]'))).toContainText("Knut tok fra deg adminrollen.");
   await ida.screenshot(shot("s8-notice-norwegian"));
   await button(ida, "Skjønner").click();
   await expect(notices(ida)).toHaveCount(0);

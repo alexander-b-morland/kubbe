@@ -311,7 +311,12 @@ test("shopping leads to expenses, and expenses to being square", async ({ browse
   // What he owes is also a line among his things to do.
   await knut.goto("/home");
   await expect(seen(knut, "todo")).toContainText("Pay Ida 149,75 kr");
-  // And Home told him about each change to money he is part of, the newest first.
+  // And Home told him about each change to money he is part of. With six of them, Home folds them into one line...
+  await expect(seen(knut, "notice")).toHaveCount(1);
+  await expect(seen(knut, "notice")).toHaveAttribute("data-kind", "group-money");
+  await expect(seen(knut, "notice")).toContainText("6 changes to what you owe or are owed");
+  // ...and the full list has each one, the newest first.
+  await knut.goto("/home/changes");
   const told = seen(knut, "notice");
   await expect(told.first()).toHaveText(/^Ida changed Pizza on Friday, 300 kr\. Your part is now 100 kr\./);
   await expect(told.filter({ hasText: "Ida added Pizza on Friday, 300 kr. Your part is 200 kr." })).toHaveCount(1);
