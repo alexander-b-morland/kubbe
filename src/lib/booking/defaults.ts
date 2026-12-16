@@ -1,4 +1,4 @@
-import { en, m, type Translate } from "@/lib/i18n";
+import { m } from "@/lib/i18n";
 
 // What a new household starts with. An admin can change all of it later. Changing a
 // number here changes it for households made from then on, never for ones that exist.
@@ -16,12 +16,3 @@ export const DEFAULT_RESOURCES = [
 ] as const;
 
 export const DEFAULT_BOOK_AHEAD_DAYS = 7;
-
-export function defaultResourcesFor(householdId: string, t: Translate = en) {
-  return DEFAULT_RESOURCES.map((defaults) => ({
-    ...defaults,
-    name: t(defaults.name),
-    householdId,
-    bookAheadDays: DEFAULT_BOOK_AHEAD_DAYS,
-  }));
-}

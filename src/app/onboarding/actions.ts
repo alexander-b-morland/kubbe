@@ -1,32 +1,29 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { z } from "zod";
 import type { FormState } from "@/lib/form-state";
 import { createHousehold, joinHousehold } from "@/lib/households";
 import { isJoinCode, normaliseJoinCode } from "@/lib/join-code";
 import { allowAttempt, clientAddress, tooManyAttempts } from "@/lib/rate-limit";
 import { requireUser } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
+import { planSetup, type SetupStep } from "@/lib/setup";
 
-const nameSchema = z
-  .string()
-  .trim()
-  .min(1, "Give your household a name.")
-  .max(40, "Keep the name under 40 characters.");
+export type SetupState = { error: string; step: SetupStep } | undefined;
 
-export async function createHouseholdAction(
-  _previous: FormState,
-  form: FormData,
-): Promise<FormState> {
+/**
+ * The end of the first-time setup: check everything that was chosen, then create the
+ * household with it. `values` is the whole form and arrives from the browser, so nothing
+ * in it is trusted: planSetup checks it with the rules the Household screens use.
+ */
+export async function setUpHouseholdAction(_previous: SetupState, values: unknown): Promise<SetupState> {
   const user = await requireUser();
-  const name = String(form.get("name") ?? "");
-  const parsed = nameSchema.safeParse(name);
-  if (!parsed.success) return { error: parsed.error.issues[0].message, values: { name } };
+  const planned = planSetup(values, await getT());
+  if (!planned.ok) return { error: planned.error, step: planned.step };
 
-  await createHousehold(user.id, parsed.data, String(form.get("timeZone") ?? ""), await getT());
-  // Freshly created, or already in a household: either way, home is the place.
-  redirect("/home");
+  const created = await createHousehold(user.id, planned.plan);
+  // Already in a household (a second tab, a double press): home is the place.
+  redirect(created.ok ? "/onboarding/invite" : "/home");
 }
 
 export async function joinHouseholdAction(

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { translator } from "@/lib/i18n";
 import { clockTime, dayInZone, instantInZone } from "@/lib/time";
 import { fitsRules, noLongerFitting, planZoneChange, reanchor, whose } from "./changes";
-import { DEFAULT_RESOURCES, defaultResourcesFor } from "./defaults";
+import { planSetup, setupDefaults } from "@/lib/setup";
+import { DEFAULT_RESOURCES } from "./defaults";
 import { kindRule, neighbourOf, refusalFor, withKindRule, type ResourceRules } from "./rules";
 import { describeGap } from "./status";
 
@@ -197,7 +198,10 @@ describe("the gap sentence", () => {
 });
 
 describe("what a new household starts with", () => {
-  const byKind = Object.fromEntries(defaultResourcesFor("h").map((made) => [made.kind, made]));
+  // What the first-time setup creates when every step is left as it is.
+  const untouched = planSetup({ ...setupDefaults("Europe/Oslo"), name: "Kollektivet" });
+  if (!untouched.ok) throw new Error(untouched.error);
+  const byKind = Object.fromEntries(untouched.plan.resources.map((made) => [made.kind, made]));
 
   it("lets two loads of washing follow each other, and two dryer runs", () => {
     expect(byKind.washer.allowBackToBack).toBe(true);

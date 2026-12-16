@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { signOut } from "@/app/(auth)/actions";
 import { leftBehind } from "@/lib/expenses";
 import { getRemovalNotice } from "@/lib/households";
 import { formatAmount } from "@/lib/money";
 import { getHouseholdFor, requireUser } from "@/lib/session";
-import { CreateHouseholdForm, JoinHouseholdForm } from "./onboarding-forms";
+import { JoinHouseholdForm } from "./onboarding-forms";
 import { getT } from "@/lib/i18n/server";
 
 // This screen depends on who is signed in, so it is rendered per request.
@@ -61,7 +62,13 @@ export default async function OnboardingPage({ searchParams }: PageProps<"/onboa
       <section className="flex flex-col gap-4">
         <h2 className="type-display text-3xl">{t("Start a household")}</h2>
         <p>{t("You become its admin and get a code to share with your roommates.")}</p>
-        <CreateHouseholdForm />
+        <p className="text-ink-soft">{t("A few questions first, each already filled in. It takes under a minute, and all of it can be changed later.")}</p>
+        <Link
+          href="/onboarding/setup"
+          className="area-button flex h-14 w-full items-center justify-center rounded-full px-6 text-lg font-bold outline-none transition-transform focus-visible:ring-4 focus-visible:ring-fjord focus-visible:ring-offset-2 focus-visible:ring-offset-paper active:scale-[0.98]"
+        >
+          {t("Set up a household")}
+        </Link>
       </section>
 
       <section className="flex flex-col gap-4 border-t-2 border-ink/15 pt-8">
