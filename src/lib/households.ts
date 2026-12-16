@@ -6,6 +6,7 @@ import { stillGathering } from "@/lib/cleaning/rota";
 import { pinCurrentTurns } from "@/lib/cleaning/service";
 import { AVATAR_NAMES, DEFAULT_AVATAR } from "@/components/avatar/avatars";
 import { MEMBER_COLOURS, nextMemberColour } from "@/lib/member-colours";
+import { tell } from "@/lib/notices";
 import { lockHousehold } from "@/lib/settings";
 import type { SetupPlan } from "@/lib/setup";
 import { dayInZone } from "@/lib/time";
@@ -119,6 +120,10 @@ export async function joinHousehold(userId: string, code: string): Promise<JoinR
       const avatar = AVATAR_NAMES.find((name) => !taken.includes(name)) ?? DEFAULT_AVATAR;
       await tx.insert(profile).values({ userId, avatar }).onConflictDoNothing();
       await tx.delete(removalNotice).where(eq(removalNotice.userId, userId));
+      // Everyone already here hears who moved in.
+      const [arrived] = await tx.select({ name: user.name }).from(user).where(eq(user.id, userId));
+      const others = await tx.select({ userId: membership.userId }).from(membership).where(eq(membership.householdId, found.id));
+      await tell(tx, { householdId: found.id, to: others.map((other) => other.userId), actorId: userId, kind: "member-joined", data: { who: arrived?.name ?? "" }, href: `/people/${userId}` });
       return { ok: true };
     });
   } catch (error) {

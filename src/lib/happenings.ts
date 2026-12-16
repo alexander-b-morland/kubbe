@@ -1,6 +1,8 @@
 import { and, asc, count, eq, gte, inArray, lt } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
-import { happening, happeningReply } from "@/db/schema";
+import { happening, happeningReply, household } from "@/db/schema";
+import { tell } from "@/lib/notices";
+import { dayInZone } from "@/lib/time";
 
 // Happenings: something to do together, and who is in. Callers have already established
 // who is asking and which household they are in (see requireExtra).
@@ -78,13 +80,31 @@ export async function setReply(householdId: string, userId: string, happeningId:
   return true;
 }
 
-/** Call it off. Whoever suggested it can, and so can an admin. */
-export async function removeHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean): Promise<"ok" | "gone" | "not-yours"> {
-  const here = and(eq(happening.id, happeningId), eq(happening.householdId, householdId));
-  const removed = await db.delete(happening).where(isAdmin ? here : and(here, eq(happening.createdBy, userId))).returning({ id: happening.id });
-  if (removed.length > 0) return "ok";
-  const [still] = await db.select({ id: happening.id }).from(happening).where(here);
-  return still ? "not-yours" : "gone";
+/**
+ * Call it off. Whoever suggested it can, and so can an admin. When it was still to come,
+ * whoever suggested it and everyone who said they were in are told.
+ */
+export async function removeHappening(householdId: string, userId: string, happeningId: string, isAdmin: boolean, now: Date = new Date()): Promise<"ok" | "gone" | "not-yours"> {
+  return db.transaction(async (tx) => {
+    const here = and(eq(happening.id, happeningId), eq(happening.householdId, householdId));
+    const [found] = await tx.select().from(happening).where(here).for("update");
+    if (!found) return "gone";
+    if (!isAdmin && found.createdBy !== userId) return "not-yours";
+    if (found.startsAt > now) {
+      const [home] = await tx.select({ timeZone: household.timeZone }).from(household).where(eq(household.id, householdId));
+      const going = await tx.select({ userId: happeningReply.userId }).from(happeningReply).where(and(eq(happeningReply.happeningId, happeningId), eq(happeningReply.going, true)));
+      await tell(tx, {
+        householdId,
+        to: [found.createdBy, ...going.map((reply) => reply.userId)].filter((each): each is string => each !== null),
+        actorId: userId,
+        kind: "happening-removed",
+        data: { what: found.title.slice(0, 80), day: dayInZone(found.startsAt, home?.timeZone ?? "UTC") },
+        href: "/happenings",
+      });
+    }
+    await tx.delete(happening).where(here);
+    return "ok";
+  });
 }
 
 /** When someone leaves, their answers to what is still to come go with them, so nothing comes back if they move in again. */

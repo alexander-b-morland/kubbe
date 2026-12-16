@@ -83,9 +83,9 @@ export async function deleteAreaAction(areaId: string): Promise<CleaningState> {
 }
 
 export async function redealTurnsAction(): Promise<CleaningState> {
-  const { household, membership, today } = await context();
+  const { user, household, membership, today } = await context();
   if (membership.role !== "admin") return { error: adminsOnly };
-  const changed = await redealTurns(household.id, today);
+  const changed = await redealTurns(household.id, today, user.id);
   refresh();
   return {
     saved: true,

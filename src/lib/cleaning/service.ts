@@ -1,6 +1,7 @@
 import { and, asc, count, eq, gte, inArray, sum } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { cleaningArea, cleaningDone, cleaningTakeover, household, membership, user } from "@/db/schema";
+import { tell } from "@/lib/notices";
 import { ESTIMATES, INTERVALS, MAX_AREAS } from "./schema";
 import { assigneeFor, periodDays, periodOn, roomKey, turnRefusal, type TurnAction, type TurnRefusal } from "./rota";
 
@@ -249,7 +250,7 @@ export async function deleteArea(householdId: string, areaId: string, today: str
  * Turns normally stay where they are when people move in or out; this is the admin
  * saying "share this round out afresh". Turns already marked done stay done.
  */
-export async function redealTurns(householdId: string, today: string): Promise<number> {
+export async function redealTurns(householdId: string, today: string, actorId: string | null = null): Promise<number> {
   return db.transaction(async (tx) => {
     const areas = await tx
       .select()
@@ -271,7 +272,14 @@ export async function redealTurns(householdId: string, today: string): Promise<n
         .returning({ userId: cleaningTakeover.userId });
       // Only a turn that was held somewhere the rotation would not put it has moved.
       const byRotation = assigneeFor({ period, areaIndex, memberIds });
-      changed += removed.filter((held) => held.userId !== byRotation).length;
+      const moved = removed.filter((held) => held.userId !== byRotation);
+      changed += moved.length;
+      // Both ends of a turn that changed hands hear about it.
+      if (moved.length > 0) {
+        const about = { householdId, actorId, data: { what: area.name }, href: "/cleaning" };
+        await tell(tx, { ...about, to: moved.map((held) => held.userId), kind: "turn-moved" });
+        if (byRotation) await tell(tx, { ...about, to: byRotation, kind: "turn-yours" });
+      }
     }
     return changed;
   });
@@ -319,20 +327,28 @@ async function changeTurn(
     const refusal = turnRefusal({ action, started: today >= found.startDay, holderId, doneBy: done?.doneBy ?? null, userId, isAdmin });
     if (refusal) return refusal;
 
+    // Whose turn it would be had nobody taken it over: they hear what became of it.
+    const byRotation = assigneeFor({ period, areaIndex: areas.findIndex((area) => area.id === areaId), memberIds });
+    const about = { householdId, actorId: userId, data: { what: found.name }, href: "/cleaning" };
+
     if (action === "done") {
       // Whoever holds the turn is recorded as having done it: that is who the tally credits.
-      await tx.insert(cleaningDone).values({ areaId, period, doneBy: userId }).onConflictDoNothing();
+      const ticked = await tx.insert(cleaningDone).values({ areaId, period, doneBy: userId }).onConflictDoNothing().returning({ period: cleaningDone.period });
+      // Done by someone who took it over: whoever's turn it was by the rotation is told.
+      if (ticked.length > 0 && held && !held.pinned && byRotation) await tell(tx, { ...about, to: byRotation, kind: "turn-done" });
     } else if (action === "undo") {
-      await tx.delete(cleaningDone).where(and(eq(cleaningDone.areaId, areaId), eq(cleaningDone.period, period)));
+      const unticked = await tx.delete(cleaningDone).where(and(eq(cleaningDone.areaId, areaId), eq(cleaningDone.period, period))).returning({ doneBy: cleaningDone.doneBy });
+      if (unticked.length > 0) await tell(tx, { ...about, to: [unticked[0].doneBy, holderId].filter((each): each is string => Boolean(each)), kind: "turn-undone" });
     } else if (action === "take") {
       if (holderId !== userId) {
         await tx
           .insert(cleaningTakeover)
           .values({ areaId, period, userId, pinned: false })
           .onConflictDoUpdate({ target: [cleaningTakeover.areaId, cleaningTakeover.period], set: { userId, pinned: false } });
+        if (holderId) await tell(tx, { ...about, to: holderId, kind: "turn-taken" });
       }
     } else {
-      await tx
+      const handedBack = await tx
         .delete(cleaningTakeover)
         .where(
           and(
@@ -341,7 +357,9 @@ async function changeTurn(
             eq(cleaningTakeover.userId, userId),
             eq(cleaningTakeover.pinned, false),
           ),
-        );
+        )
+        .returning({ userId: cleaningTakeover.userId });
+      if (handedBack.length > 0 && byRotation) await tell(tx, { ...about, to: byRotation, kind: "turn-given-back" });
     }
     return "ok";
   });

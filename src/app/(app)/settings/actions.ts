@@ -68,7 +68,7 @@ function savedWith(cancelled: number, t: Translate): string | undefined {
 }
 
 export async function updateResourceAction(resourceId: string, _previous: SettingsState, form: FormData): Promise<SettingsState> {
-  const { household, membership } = await requireHousehold();
+  const { user, household, membership } = await requireHousehold();
   if (membership.role !== "admin") return { error: adminsOnly };
 
   const parsed = resourceSchema.safeParse({
@@ -81,7 +81,7 @@ export async function updateResourceAction(resourceId: string, _previous: Settin
   });
   if (!parsed.success) return { error: problemIn(parsed.error) };
   const result = z.uuid().safeParse(resourceId).success
-    ? await updateResource(household.id, resourceId, parsed.data, agreedTo(form))
+    ? await updateResource(household.id, resourceId, parsed.data, agreedTo(form), new Date(), user.id)
     : ({ status: "gone" } as const);
   if (result.status === "gone") return { error: "That no longer exists. Reload and try again." };
 
@@ -148,12 +148,12 @@ export async function addResourceAction(kind: "shower" | "washer" | "dryer"): Pr
  * on screen said would go with it: with another number now, nothing is removed.
  */
 export async function removeResourceAction(resourceId: string, expected: number): Promise<SettingsState> {
-  const { household, membership } = await requireHousehold();
+  const { user, household, membership } = await requireHousehold();
   if (membership.role !== "admin") return { error: adminsOnly };
   const count = z.number().int().min(0).max(100_000).safeParse(expected);
   const result =
     z.uuid().safeParse(resourceId).success && count.success
-      ? await removeResource(household.id, resourceId, count.data)
+      ? await removeResource(household.id, resourceId, count.data, new Date(), user.id)
       : ({ status: "gone" } as const);
   if (result.status === "last") return { error: "This is the only one of its kind. Switch it off instead." };
   refreshAll();
@@ -188,10 +188,10 @@ export async function setExtrasAction(_previous: SettingsState, form: FormData):
 }
 
 export async function setTimeZoneAction(_previous: SettingsState, form: FormData): Promise<SettingsState> {
-  const { household, membership } = await requireHousehold();
+  const { user, household, membership } = await requireHousehold();
   if (membership.role !== "admin") return { error: adminsOnly };
   const timeZone = String(form.get("timeZone") ?? "").slice(0, 100);
-  const result = await setTimeZone(household.id, timeZone, agreedTo(form));
+  const result = await setTimeZone(household.id, timeZone, agreedTo(form), new Date(), user.id);
   if (result.status === "unknown") return { error: "Pick a time zone from the list." };
 
   const t = await getT();
@@ -244,7 +244,7 @@ export async function removeMemberAction(userId: string): Promise<SettingsState>
   const leaving = target.data === user.id;
   if (!leaving && membership.role !== "admin") return { error: adminsOnly };
   // When an admin removes someone, the join code is replaced too: that person knows the old one.
-  const result = await removeMember(household.id, target.data, { replaceCode: !leaving, tellThem: !leaving });
+  const result = await removeMember(household.id, target.data, { replaceCode: !leaving, tellThem: !leaving, actorId: leaving ? null : user.id });
   if (!result.ok) {
     return { error: result.reason === "last-admin" ? "You're the only admin. Make someone else admin before you leave." : notHere };
   }

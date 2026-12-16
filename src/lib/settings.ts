@@ -14,7 +14,7 @@ import { generateJoinCode } from "@/lib/join-code";
 import { MEMBER_COLOURS } from "@/lib/member-colours";
 import { forgetNotices, tell } from "@/lib/notices";
 import { MAX_PER_KIND, SLOT_LENGTHS } from "@/lib/settings-schema";
-import { dayInZone, isTimeZone } from "@/lib/time";
+import { clockTime, dayInZone, isTimeZone } from "@/lib/time";
 
 // Database changes behind the Household screen. Callers have already established
 // who is asking and which household they are in (see requireHousehold).
@@ -36,6 +36,36 @@ export type ResourceSettings = {
  * it later needs who, which shower or machine, and when.
  */
 export type CancelledBooking = { id: string; userId: string; name: string; resourceId: string; resourceName: string; start: Date };
+
+/**
+ * Tell each person whose bookings an admin's change took: one notice per person and
+ * shower or machine, with how many went and when the first of them was. The times are
+ * said in the zone they were booked in.
+ */
+async function tellCancelled(
+  tx: Transaction,
+  input: { householdId: string; actorId: string | null; cancelled: readonly CancelledBooking[]; why: "off" | "times" | "removed" | "zone"; timeZone: string; href?: Map<string, string> },
+) {
+  const groups = new Map<string, CancelledBooking[]>();
+  for (const row of input.cancelled) {
+    const key = `${row.userId}|${row.resourceId}`;
+    groups.set(key, [...(groups.get(key) ?? []), row]);
+  }
+  if (groups.size === 0) return;
+  const kinds = await tx.select({ id: resource.id, kind: resource.kind }).from(resource).where(eq(resource.householdId, input.householdId));
+  for (const rows of groups.values()) {
+    const first = rows.reduce((soonest, row) => (row.start < soonest.start ? row : soonest));
+    const kind = kinds.find((each) => each.id === first.resourceId)?.kind;
+    await tell(tx, {
+      householdId: input.householdId,
+      to: first.userId,
+      actorId: input.actorId,
+      kind: "bookings-cancelled",
+      data: { what: first.resourceName, count: rows.length, day: dayInZone(first.start, input.timeZone), time: clockTime(first.start, input.timeZone), why: input.why },
+      href: kind === "shower" ? "/shower" : kind ? "/laundry" : "/home",
+    });
+  }
+}
 
 /** A short mark of exactly what a question was about, so the answer applies only to that. */
 function markOf(parts: readonly (string | number)[]): string {
@@ -97,6 +127,7 @@ export async function updateResource(
   settings: ResourceSettings,
   agreed?: string,
   now: Date = new Date(),
+  actorId: string | null = null,
 ): Promise<ResourceChange> {
   return db.transaction(async (tx): Promise<ResourceChange> => {
     const locked = await lockHousehold(tx, householdId);
@@ -116,6 +147,7 @@ export async function updateResource(
         return { status: "ask", cancelled, mark, reason };
       }
       await tx.delete(booking).where(and(eq(booking.householdId, householdId), inArray(booking.id, cancelled.map((row) => row.id))));
+      await tellCancelled(tx, { householdId, actorId, cancelled, why: settings.enabled ? "times" : "off", timeZone: locked.timeZone });
     }
     const { name, enabled, slotMinutes, opensAt, closesAt, bookAheadDays } = settings;
     await tx
@@ -191,9 +223,10 @@ export type ResourceRemoval =
  * many bookings not yet over the admin was told would go: with another number, nothing
  * is removed.
  */
-export async function removeResource(householdId: string, resourceId: string, expected: number, now: Date = new Date()): Promise<ResourceRemoval> {
+export async function removeResource(householdId: string, resourceId: string, expected: number, now: Date = new Date(), actorId: string | null = null): Promise<ResourceRemoval> {
   return db.transaction(async (tx): Promise<ResourceRemoval> => {
-    await lockHousehold(tx, householdId);
+    const locked = await lockHousehold(tx, householdId);
+    if (!locked) return { status: "gone" };
     const [found] = await tx
       .select({ kind: resource.kind })
       .from(resource)
@@ -206,6 +239,8 @@ export async function removeResource(householdId: string, resourceId: string, ex
     if (same.total <= 1) return { status: "last" };
     const cancelled = (await bookingsNotEnded(tx, householdId, now, resourceId)).map(asCancelled);
     if (cancelled.length !== expected) return { status: "changed" };
+    // Told before it goes, while the database still knows whether it was a shower or a machine.
+    await tellCancelled(tx, { householdId, actorId, cancelled, why: "removed", timeZone: locked.timeZone });
     await tx.delete(resource).where(and(eq(resource.id, resourceId), eq(resource.householdId, householdId)));
     return { status: "removed", cancelled };
   });
@@ -303,7 +338,12 @@ export async function setMemberRole(householdId: string, userId: string, role: "
  * With `replaceCode`, the join code is replaced in the same step. An admin removing
  * someone else needs that: the person who was removed knows the old code.
  */
-export async function removeMember(householdId: string, userId: string, options: { replaceCode: boolean; tellThem?: boolean }): Promise<MemberChange> {
+export async function removeMember(
+  householdId: string,
+  userId: string,
+  /** `actorId` is the admin who removed them; leave it out when someone leaves by themselves. */
+  options: { replaceCode: boolean; tellThem?: boolean; actorId?: string | null },
+): Promise<MemberChange> {
   const result = await db.transaction(async (tx): Promise<MemberChange> => {
     const locked = await lockHousehold(tx, householdId);
     if (!locked) return { ok: false, reason: "not-found" };
@@ -342,6 +382,19 @@ export async function removeMember(householdId: string, userId: string, options:
     // Their debts stay behind, so their name does too.
     await rememberLeaver(tx, householdId, userId);
     await tx.delete(membership).where(and(eq(membership.householdId, householdId), eq(membership.userId, userId)));
+    // The others hear that someone is gone. The name is kept in the notice, since the
+    // person is no longer here to be looked up.
+    const [gone] = await tx.select({ name: user.name }).from(user).where(eq(user.id, userId));
+    const others = await tx.select({ userId: membership.userId }).from(membership).where(eq(membership.householdId, householdId));
+    const removedBy = options.actorId && options.actorId !== userId ? options.actorId : null;
+    await tell(tx, {
+      householdId,
+      to: others.map((other) => other.userId),
+      actorId: removedBy,
+      kind: removedBy ? "member-removed" : "member-left",
+      data: { who: gone?.name ?? "" },
+      href: "/settings",
+    });
     // Removed by an admin, they would otherwise land on the start screen without knowing why.
     if (options.tellThem) {
       const [named] = await tx.select({ name: household.name }).from(household).where(eq(household.id, householdId));
@@ -394,7 +447,7 @@ export type ZoneChange =
  * When anything is affected, nothing is saved unless `agreed` is the mark of exactly
  * this outcome, which the admin gets by being asked first.
  */
-export async function setTimeZone(householdId: string, timeZone: string, agreed?: string, now: Date = new Date()): Promise<ZoneChange> {
+export async function setTimeZone(householdId: string, timeZone: string, agreed?: string, now: Date = new Date(), actorId: string | null = null): Promise<ZoneChange> {
   if (!isTimeZone(timeZone)) return { status: "unknown" };
   return db.transaction(async (tx): Promise<ZoneChange> => {
     const locked = await lockHousehold(tx, householdId);
@@ -432,6 +485,7 @@ export async function setTimeZone(householdId: string, timeZone: string, agreed?
         .where(and(eq(happening.id, row.id), eq(happening.householdId, householdId)));
     }
     await tx.update(household).set({ timeZone }).where(eq(household.id, householdId));
+    await tellCancelled(tx, { householdId, actorId, cancelled, why: "zone", timeZone: locked.timeZone });
     return { status: "saved", ...outcome };
   });
 }

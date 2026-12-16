@@ -5,6 +5,7 @@ import { resyncIngredient, resyncIngredientIn } from "@/lib/dinner/service";
 import { insertExpense, membersAmong } from "@/lib/expenses";
 import { en, type Translate } from "@/lib/i18n";
 import { shoppingDescription, splitEvenly } from "@/lib/money";
+import { tell, untell } from "@/lib/notices";
 import { BAG_DAYS, UNDO_MINUTES } from "@/lib/shopping-rules";
 
 // The shopping list, and turning what was bought into an expense. Expenses themselves
@@ -229,6 +230,17 @@ export async function removeItem(householdId: string, userId: string, itemId: st
       removedBy: userId,
       removedAt: now,
     });
+    // Whoever it belonged to is told: who said they would buy it or ticked it off, and for
+    // something put on the list by hand, who added it. (A dinner's ingredients are "added"
+    // by whoever happened to decide the dish.)
+    await tell(tx, {
+      householdId,
+      to: [found.claimedBy, found.boughtBy, found.ingredientId ? null : found.addedBy].filter((each): each is string => each !== null),
+      actorId: userId,
+      kind: "item-removed",
+      data: { what: found.name, item: found.id },
+      href: "/shopping",
+    });
     return { result: "ok", name: found.name };
   });
 }
@@ -315,6 +327,8 @@ export async function restoreItem(householdId: string, userId: string, itemId: s
       const [still] = await tx.select({ id: shoppingItem.id }).from(shoppingItem).where(eq(shoppingItem.id, kept.id));
       if (!still) return "not-needed";
     }
+    // It was not removed after all, so nobody needs to hear that it was.
+    await untell(tx, householdId, "item-removed", "item", kept.id);
     return "ok";
   });
 }

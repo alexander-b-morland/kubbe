@@ -66,7 +66,7 @@ function useAreasChoice() {
  * a screen that belongs to none of the other tabs keeps Home marked; on a wide screen
  * the column lists the areas too, and marks the one you are in.
  */
-export function AppNav({ areas }: { areas: NavArea[] }) {
+export function AppNav({ areas, news = 0 }: { areas: NavArea[]; news?: number }) {
   const t = useT();
   const pathname = usePathname();
   // The tab you pressed is marked at once, before the server has answered with its screen.
@@ -88,17 +88,37 @@ export function AppNav({ areas }: { areas: NavArea[] }) {
     // On a phone, Home also stands for the area you opened from it.
     const within = tab.href === "/home" && Boolean(area);
     const isHome = tab.href === "/home";
+    // What changed since the person last looked is counted on Home, where it is shown.
+    const badge = isHome && news > 0;
     return (
       <li key={tab.href} className={`flex-1 lg:flex-none ${isHome ? "lg:flex lg:items-center lg:gap-1" : ""}`}>
         <Link
           href={tab.href}
           onClick={press(tab.href)}
           aria-current={here ? "page" : undefined}
+          aria-describedby={badge ? "nav-news" : undefined}
           className={`flex flex-col items-center gap-0.5 pt-2 pb-1.5 text-xs font-semibold ${ring} lg:flex-1 lg:flex-row lg:gap-3 lg:rounded-2xl lg:px-3 lg:py-2 lg:text-base ${
             here ? "text-ink lg:bg-ink lg:text-paper" : within ? "text-ink lg:text-ink-soft" : "text-ink-soft"
           }`}
         >
-          <RoomArt room={tab.art} className="size-7" />
+          <span className="relative">
+            <RoomArt room={tab.art} className="size-7" />
+            {badge ? (
+              // The link keeps its name, "Home"; the count is its description: "3 new".
+              <span
+                data-testid="news-badge"
+                aria-hidden="true"
+                className="absolute -top-1.5 -right-2.5 flex h-5 min-w-5 items-center justify-center rounded-full border-2 border-paper bg-barn px-1 text-xs leading-none font-bold text-paper"
+              >
+                {news > 9 ? "9+" : news}
+              </span>
+            ) : null}
+          </span>
+          {badge ? (
+            <span id="nav-news" className="sr-only">
+              {news === 1 ? t("1 new") : t`${news} new`}
+            </span>
+          ) : null}
           {t(tab.label)}
           {/* A pen stroke under the screen you are on. */}
           <svg viewBox="0 0 38 8" aria-hidden="true" className={`h-1.5 w-8 lg:hidden ${here || within ? "" : "invisible"}`}>
