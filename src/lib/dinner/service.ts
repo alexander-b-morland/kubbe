@@ -1,6 +1,7 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
 import { dinner, dinnerReply, dinnerRule, dish, dishIngredient, dishVote, membership, profile, shoppingItem } from "@/db/schema";
+import { tell, type NoticeData } from "@/lib/notices";
 import { bagSince } from "@/lib/shopping-rules";
 import { inChargeOfDinner, MAX_DISHES, MAX_INGREDIENTS, missingDinnerDays, weekdayOf, type DinnerRule } from "./plan";
 
@@ -267,6 +268,28 @@ async function detachBought(tx: Transaction, ingredientIds: readonly string[]) {
 }
 
 /**
+ * Tell the people a dinner belongs to that someone else changed it. "part" is whoever
+ * planned it, cooks, cleans up or has said they are in; "voted" is whoever planned it
+ * or voted on one of its dishes.
+ */
+async function tellDinner(
+  tx: Transaction,
+  found: Dinner,
+  actorId: string,
+  kind: "dinner-called-off" | "dinner-back" | "dish-decided" | "dish-reopened",
+  who: "part" | "voted",
+  data: NoticeData = {},
+) {
+  const others =
+    who === "part"
+      ? await tx.select({ userId: dinnerReply.userId }).from(dinnerReply).where(and(eq(dinnerReply.dinnerId, found.id), eq(dinnerReply.going, true)))
+      : await tx.select({ userId: dishVote.userId }).from(dishVote).innerJoin(dish, eq(dish.id, dishVote.dishId)).where(eq(dish.dinnerId, found.id));
+  const duties = who === "part" ? [found.cookId, found.cleanerId] : [];
+  const to = [found.plannedBy, ...duties, ...others.map((row) => row.userId)].filter((userId): userId is string => userId !== null);
+  await tell(tx, { householdId: found.householdId, to, actorId, kind, data: { day: found.day, ...data }, href: `/dinner/${found.id}` });
+}
+
+/**
  * Plan a dinner on a day. A day has one dinner. One that was called off comes back, with
  * what was on it, if whoever asks is in charge of it; anyone else is told it was called
  * off ("called-off"), since bringing it back is not theirs to do.
@@ -298,6 +321,7 @@ export async function addDinner(
     if (!inChargeOfDinner(existing, userId, isAdmin)) return "called-off";
     await tx.update(dinner).set({ cancelled: false, cancelledBy: null, time }).where(eq(dinner.id, existing.id));
     await answer(existing.id);
+    await tellDinner(tx, existing, userId, "dinner-back", "part");
     // It comes back with its dish, so what that dish needs goes back on the list.
     await syncShopping(tx, householdId, userId, existing.id);
     return { id: existing.id };
@@ -317,6 +341,7 @@ export async function setCancelled(householdId: string, userId: string, dinnerId
     if (found.cancelled === cancelled) return "ok";
     await tx.update(dinner).set({ cancelled, cancelledBy: cancelled ? userId : null }).where(eq(dinner.id, dinnerId));
     await syncShopping(tx, householdId, userId, dinnerId);
+    await tellDinner(tx, found, userId, cancelled ? "dinner-called-off" : "dinner-back", "part");
     return "ok";
   });
 }
@@ -399,7 +424,11 @@ export async function removeDish(householdId: string, userId: string, dishId: st
     if (found.dinner.chosenDishId === dishId && !inChargeOfDinner(found.dinner, userId, isAdmin)) return "decided";
     const ingredients = await tx.select({ id: dishIngredient.id }).from(dishIngredient).where(eq(dishIngredient.dishId, dishId));
     await detachBought(tx, ingredients.map((row) => row.id));
-    if (found.dinner.chosenDishId === dishId) await tx.update(dinner).set({ chosenDishId: null }).where(eq(dinner.id, found.dinner.id));
+    if (found.dinner.chosenDishId === dishId) {
+      await tx.update(dinner).set({ chosenDishId: null }).where(eq(dinner.id, found.dinner.id));
+      // Told before the dish goes, while its votes still say who had a say.
+      await tellDinner(tx, found.dinner, userId, "dish-reopened", "voted");
+    }
     await tx.delete(dish).where(eq(dish.id, dishId));
     return "ok";
   });
@@ -428,9 +457,11 @@ export async function chooseDish(householdId: string, userId: string, dinnerId: 
     const locked = await lockDinner(tx, householdId, dinnerId);
     if (!locked) return "gone";
     if (!inChargeOfDinner(locked, userId, isAdmin)) return "not-yours";
+    let chosen = "";
     if (dishId) {
-      const [found] = await tx.select({ id: dish.id }).from(dish).where(and(eq(dish.id, dishId), eq(dish.dinnerId, dinnerId)));
+      const [found] = await tx.select({ id: dish.id, title: dish.title }).from(dish).where(and(eq(dish.id, dishId), eq(dish.dinnerId, dinnerId)));
       if (!found) return "gone";
+      chosen = found.title;
       const all = await tx
         .select({ id: dishIngredient.id, dishId: dishIngredient.dishId, name: dishIngredient.name, atHome: dishIngredient.atHome, claimedBy: dishIngredient.claimedBy })
         .from(dishIngredient)
@@ -448,6 +479,11 @@ export async function chooseDish(householdId: string, userId: string, dinnerId: 
     }
     await tx.update(dinner).set({ chosenDishId: dishId, decidedBy: dishId ? userId : null }).where(eq(dinner.id, dinnerId));
     await syncShopping(tx, householdId, userId, dinnerId);
+    // Pressing "decide" on what is already decided changes nothing, so it tells nobody.
+    if (dishId !== locked.chosenDishId) {
+      if (dishId) await tellDinner(tx, locked, userId, "dish-decided", "voted", { dish: chosen.slice(0, 80) });
+      else await tellDinner(tx, locked, userId, "dish-reopened", "voted");
+    }
     return "ok";
   });
 }
