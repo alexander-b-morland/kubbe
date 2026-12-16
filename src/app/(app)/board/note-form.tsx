@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { focusRing, FormError, Locked, Remaining, selectLook, SubmitButton } from "@/components/ui/form";
 import { addNoteAction, type BoardState } from "./actions";
+import { Draft } from "@/components/ui/draft";
 import { useT } from "@/lib/i18n/client";
 
 const MAX = 300;
@@ -25,6 +26,7 @@ export function NoteForm({ people, me }: { people: { userId: string; name: strin
 
   return (
     <form action={formAction} noValidate className="flex flex-col gap-3">
+      <Draft id="note" saved={state?.saved} />
       <Locked>
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold">{t("Write on the board")}</span>

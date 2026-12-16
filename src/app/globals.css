@@ -134,3 +134,21 @@ input[type="radio"]:focus-visible {
     stroke-dashoffset: 0;
   }
 }
+
+/* The undo toast slides up a little as it appears. With reduced motion it is simply there. */
+@keyframes undo-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+}
+
+.undo-toast {
+  animation: undo-toast-in 180ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .undo-toast {
+    animation: none;
+  }
+}

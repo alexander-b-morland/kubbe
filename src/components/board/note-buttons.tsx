@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useOptimistic, useState, useTransition } from "react";
+import { sayInToast, useSayIfGone } from "@/components/ui/undo-toast";
 import { useT } from "@/lib/i18n/client";
 
 type Result = { error?: string; saved?: boolean } | undefined;
@@ -14,7 +15,13 @@ const ring = "outline-none focus-visible:ring-4 focus-visible:ring-fjord focus-v
 export function TakeDown({ about, action }: { about: string; action: () => Promise<Result> }) {
   const t = useT();
   const [asking, setAsking] = useState(false);
-  const [state, formAction, pending] = useActionState<Result>(action, undefined);
+  // Refused because the note is already down: the note, and this cross, are gone by then.
+  const sayIfGone = useSayIfGone();
+  const [state, formAction, pending] = useActionState<Result>(async () => {
+    const result = await action();
+    if (result?.error) sayIfGone(t.loose(result.error));
+    return result;
+  }, undefined);
   return (
     <form action={formAction} className="contents">
       {asking ? (
@@ -83,7 +90,9 @@ export function ThumbsUp({ count, mine, who, about, action }: { count: number; m
     startTransition(async () => {
       const on = !shown.mine;
       setShown({ count: shown.count + (on ? 1 : -1), mine: on });
-      await action(on);
+      const result = await action(on);
+      // There is nowhere on the note to say it, and the note may be gone: the toast does.
+      if (result?.error) sayInToast(t.loose(result.error));
     });
   return (
     <button

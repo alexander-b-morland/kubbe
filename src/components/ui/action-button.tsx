@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState, type ReactNode } from "react";
+import { useSayIfGone } from "@/components/ui/undo-toast";
 import { useT } from "@/lib/i18n/client";
 
 type Result = { error?: string; saved?: boolean; message?: string } | undefined;
@@ -17,6 +18,7 @@ const base =
 export function ActionButton({
   children,
   confirm,
+  consequences,
   look = "outline",
   pendingLabel,
   doneLabel,
@@ -28,6 +30,8 @@ export function ActionButton({
   children: ReactNode;
   /** The question to ask before doing it, worded as what will happen. */
   confirm?: string;
+  /** Shown with the question: what doing it leads to, when that is more than a button can say. */
+  consequences?: { heading: string; lines: readonly string[] };
   look?: "outline" | "filled" | "link";
   pendingLabel?: string;
   /** Shown for a moment after the action succeeds, when the screen itself would not show it. */
@@ -45,7 +49,14 @@ export function ActionButton({
 }) {
   const t = useT();
   const label = fullLabel ?? (about && typeof children === "string" ? `${children}: ${about}` : undefined);
-  const [state, formAction, pending] = useActionState<Result>(action, undefined);
+  // A refusal is shown under the button. But the answer often comes with a fresh list
+  // that no longer has this row ("that was already removed"): then the toast says it.
+  const sayIfGone = useSayIfGone();
+  const [state, formAction, pending] = useActionState<Result>(async () => {
+    const result = await action();
+    if (result?.error) sayIfGone(t.loose(result.error));
+    return result;
+  }, undefined);
   const [asking, setAsking] = useState(false);
   const question = useRef<HTMLButtonElement>(null);
 
@@ -81,6 +92,17 @@ export function ActionButton({
           {children}
         </button>
       ) : confirm ? (
+        <>
+        {consequences ? (
+          <div role="note" data-testid="consequences" className="w-full max-w-md rounded-2xl border-2 border-ink/25 bg-paper p-4 text-left text-base">
+            <p className="font-bold">{consequences.heading}</p>
+            <ul className="list-disc pl-5">
+              {consequences.lines.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <span className={`flex flex-wrap gap-2 ${align === "end" ? "justify-end" : "justify-start"}`}>
           <button key="back" type="button" onClick={() => setAsking(false)} className={`${base} border-ink px-4`}>
             {t("Keep as it is")}
@@ -95,6 +117,7 @@ export function ActionButton({
             {pending ? (pendingLabel ?? t("Working…")) : confirm}
           </button>
         </span>
+        </>
       ) : (
         <button
           key="do"
