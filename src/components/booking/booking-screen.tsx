@@ -5,10 +5,10 @@ import { AutoRefresh } from "@/components/booking/auto-refresh";
 import { SlotList, type SlotRow } from "@/components/booking/slot-list";
 import type { Room } from "@/components/illustrations/room-art";
 import type { Resource } from "@/db/schema";
-import { bookResource, cancelResourceBooking } from "@/lib/booking/actions";
+import { bookResource, cancelBookingForMember, cancelResourceBooking } from "@/lib/booking/actions";
 import { neighbourOf, refusalFor, slotsForDay, withKindRule } from "@/lib/booking/rules";
 import { listDayBookings, listOwnElsewhereOn, listResources } from "@/lib/booking/service";
-import { clockLabel, describeGap, describeNow, describeSlotLength } from "@/lib/booking/status";
+import { clockLabel, describeGap, describeNow, describeRule } from "@/lib/booking/status";
 import { addDays, clockTime, dayInZone, describeDay, isDay } from "@/lib/time";
 import { getT } from "@/lib/i18n/server";
 
@@ -32,6 +32,8 @@ type Props = {
   household: { id: string; name: string; timeZone: string };
   userId: string;
   requestedDay: unknown;
+  /** An admin may cancel a roommate's booking, for someone who booked and is away. The server checks again. */
+  isAdmin?: boolean;
   /** Where an admin changes this thing's rules. Left out for everyone else. */
   manageHref?: string;
   /** Shown in the header under the headline, for example a machine switcher. */
@@ -72,7 +74,7 @@ export async function BookingScreen(props: Props) {
     if (booked?.userId === userId) {
       return { key, time, state: "mine", bookingId: booked.id, cancellable: booked.endsAt > now, underWay };
     }
-    if (booked) return { key, time, state: "taken", name: booked.name, colour: booked.colour, underWay };
+    if (booked) return { key, time, state: "taken", name: booked.name, colour: booked.colour, underWay, bookingId: props.isAdmin ? booked.id : undefined };
 
     const refusal = refusalFor({ slot, rules: resource, timeZone, now, dayBookings: bookings, userId, ownElsewhere });
     if (refusal === "back-to-back") {
@@ -97,7 +99,7 @@ export async function BookingScreen(props: Props) {
     rows.push(
       booked.userId === userId
         ? { key, time, state: "mine", bookingId: booked.id, cancellable: true }
-        : { key, time, state: "taken", name: booked.name, colour: booked.colour },
+        : { key, time, state: "taken", name: booked.name, colour: booked.colour, bookingId: props.isAdmin ? booked.id : undefined },
     );
   }
   rows.sort((a, b) => a.key.localeCompare(b.key));
@@ -116,20 +118,14 @@ export async function BookingScreen(props: Props) {
     return search ? `${basePath}?${search}` : basePath;
   };
   const days = Array.from({ length: resource.bookAheadDays + 1 }, (_, index) => addDays(today, index));
-  const rules = [
-    `${describeSlotLength(resource.slotMinutes, t)} slots`,
-    `up to ${resource.maxPerDay} a day each`,
-    resource.allowBackToBack ? null : "not two in a row",
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const rules = describeRule(resource, t);
   const canBookTomorrow = resource.bookAheadDays > 0;
 
   return (
     <main className="mx-auto flex w-full max-w-md flex-col lg:max-w-3xl lg:pt-6" style={areaStyle(room, { "--pen": theme.pen } as CSSProperties)}>
       <AutoRefresh />
 
-      <AreaHeader area={room} eyebrow={`${label}, ${isToday ? "today" : `${describe.dayOfMonth} ${describe.monthShort}`}`} extra={props.headerExtra}>
+      <AreaHeader area={room} eyebrow={`${label}, ${isToday ? t("today") : `${describe.dayOfMonth} ${describe.monthShort}`}`} extra={props.headerExtra}>
         {headline}
       </AreaHeader>
 
@@ -154,7 +150,7 @@ export async function BookingScreen(props: Props) {
       <section className="flex flex-col gap-2 px-3 pb-10">
         {props.children?.({ day, now })}
         <p className="flex flex-wrap items-center gap-x-3 px-3 text-sm text-ink-soft">
-          {rules.charAt(0).toUpperCase() + rules.slice(1)}.
+          <span data-testid="rule-line">{rules}</span>
           {props.manageHref ? (
             <Link href={props.manageHref} data-testid="manage" className={`flex min-h-11 items-center rounded font-bold text-ink underline underline-offset-4 ${focusRing}`}>
               {t("Change the rules")}
@@ -163,7 +159,7 @@ export async function BookingScreen(props: Props) {
         </p>
         {atLimit ? (
           <p className="mx-3 rounded-2xl bg-ink px-4 py-3 font-semibold text-paper" data-testid="at-limit">
-            {t("You've booked your ")}{resource.maxPerDay}{t(" for ")}{isToday ? t("today") : t("this day")}{t(". Cancel one to take another.")}
+            {isToday ? t`You've booked your ${resource.maxPerDay} for today. Cancel one to take another.` : t`You've booked your ${resource.maxPerDay} for this day. Cancel one to take another.`}
           </p>
         ) : null}
         {rows.length > 0 ? (
@@ -173,10 +169,11 @@ export async function BookingScreen(props: Props) {
             mineClassName={theme.mine}
             book={bookResource.bind(null, resource.id)}
             cancel={cancelResourceBooking}
+            cancelFor={props.isAdmin ? cancelBookingForMember : undefined}
           />
         ) : (
           <div className="flex flex-col items-start gap-3 px-3 pt-6">
-            <h2 className="type-display text-3xl">{t("No slots left ")}{isToday ? t("today") : t("this day")}</h2>
+            <h2 className="type-display text-3xl">{isToday ? t("No slots left today") : t("No slots left this day")}</h2>
             {canBookTomorrow && isToday ? (
               <Link href={hrefFor(addDays(today, 1))} className="flex h-11 items-center font-bold underline underline-offset-4">
                 {t("Book for tomorrow")}

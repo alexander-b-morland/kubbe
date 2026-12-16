@@ -3,6 +3,7 @@ import { db, type Transaction } from "@/db";
 import { notice } from "@/db/schema";
 import { en, type Translate } from "@/lib/i18n";
 import { formatAmount } from "@/lib/money";
+import { isDay, shortDate } from "@/lib/time";
 
 // Notices: something that happened to one person while they were not looking, said as
 // one sentence on Home ("Kari made you an admin.") until they have seen it.
@@ -22,6 +23,10 @@ export const NOTICE_KINDS = [
   "repayment-confirmed",
   "repayment-disputed",
   "repayment-removed",
+  // An admin cancelled a booking of theirs, for example while they were away.
+  "booking-cancelled",
+  // A to-do they gave someone is anyone's again, because that person moved out.
+  "todo-released",
 ] as const;
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 
@@ -131,6 +136,11 @@ export function describeNotice(
     case "repayment-removed":
       if (found.userId === from) return t`${actor} removed your repayment of ${money("amount")} to ${nameOf(to)}.`;
       return t`${actor} removed the repayment of ${money("amount")} from ${nameOf(from)} to you.`;
+    case "booking-cancelled":
+      // The day is kept as a date and worded for whoever reads it.
+      return t`${actor} cancelled your booking of ${what}, ${isDay(data.day) ? shortDate(data.day, t) : ""} at ${String(data.time ?? "")}.`;
+    case "todo-released":
+      return t`${String(data.who ?? "")} moved out, so the to-do "${what}" is now for anyone.`;
     case "made-admin":
       return t`${actor} made you an admin. You can now change the rules and who lives here.`;
     case "made-member":

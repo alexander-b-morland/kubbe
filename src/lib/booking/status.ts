@@ -55,6 +55,18 @@ export function describeSlotLength(minutes: number, t: Translate = en): string {
   return minutes % 60 === 0 ? t`${minutes / 60}-hour` : t`${minutes}-minute`;
 }
 
+/**
+ * The rule line on a booking screen, as one sentence: "20-minute slots, up to 2 a day
+ * each, not two in a row." Each case is a text of its own, so it reads right in either
+ * language; it is never put together from an English half and a translated half.
+ */
+export function describeRule(rules: { slotMinutes: number; maxPerDay: number; allowBackToBack: boolean }, t: Translate = en): string {
+  const length = describeSlotLength(rules.slotMinutes, t);
+  // With one a day there is no second slot to put next to the first.
+  if (rules.maxPerDay === 1) return t`${length} slots, one a day each.`;
+  return rules.allowBackToBack ? t`${length} slots, up to ${rules.maxPerDay} a day each.` : t`${length} slots, up to ${rules.maxPerDay} a day each, not two in a row.`;
+}
+
 /** "20 minutes", "1 hour", "2 hours": a slot length as a choice in a list. */
 export function describeDuration(minutes: number, t: Translate = en): string {
   return minutes < 60 ? t`${minutes} minutes` : minutes === 60 ? t("1 hour") : t`${minutes / 60} hours`;

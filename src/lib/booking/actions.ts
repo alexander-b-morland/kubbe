@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { Refusal } from "@/lib/booking/rules";
-import { bookSlot, cancelBooking, findBookingResource, findResourceById } from "@/lib/booking/service";
+import { bookSlot, cancelBooking, cancelBookingFor, findBookingResource, findResourceById, type CancelResult } from "@/lib/booking/service";
 import { requireExtraOfKind } from "@/lib/extras-guard";
 
 export type BookingActionResult = { error?: string };
@@ -60,6 +60,13 @@ export async function bookResource(resourceId: string, startsAt: string): Promis
   return result.ok ? {} : { error: refusalMessage[result.reason] };
 }
 
+const cancelRefusal = {
+  gone: "That booking was already cancelled.",
+  "not-yours": "That is someone else's booking. Only they, or an admin, can cancel it.",
+  ended: "That slot has ended, so there's nothing to cancel.",
+  off: "That has been switched off, so there is nothing to cancel.",
+} as const;
+
 /** Cancel a booking of your own. Guarded like booking: the area comes from what was booked. */
 export async function cancelResourceBooking(bookingId: string): Promise<BookingActionResult> {
   const parsed = bookingIdSchema.safeParse(bookingId);
@@ -67,9 +74,32 @@ export async function cancelResourceBooking(bookingId: string): Promise<BookingA
     parsed.success ? findBookingResource(householdId, parsed.data) : null,
   );
   // Something switched off is not shown anywhere, and is not changed from outside either.
-  if (found && !found.enabled) return { error: "That has been switched off, so there is nothing to cancel." };
-  const result =
-    parsed.success && found ? await cancelBooking({ userId: user.id, householdId: household.id, bookingId: parsed.data }) : { ok: false };
+  if (found && !found.enabled) return { error: cancelRefusal.off };
+  const result: CancelResult =
+    parsed.success && found ? await cancelBooking({ userId: user.id, householdId: household.id, bookingId: parsed.data }) : { ok: false, reason: "gone" };
   refresh();
-  return result.ok ? {} : { error: "That slot has ended, so there's nothing to cancel." };
+  return result.ok ? {} : { error: cancelRefusal[result.reason] };
+}
+
+/**
+ * An admin cancels a roommate's booking, for someone who booked and is away. The same
+ * guard as every booking action decides the area from what was booked; on top of it,
+ * whoever asks must be an admin of the household, read from the database on this request.
+ * The roommate is told (see cancelBookingFor).
+ */
+export async function cancelBookingForMember(bookingId: string): Promise<BookingActionResult> {
+  const parsed = bookingIdSchema.safeParse(bookingId);
+  const { user, household, membership, found } = await requireExtraOfKind(async (householdId) =>
+    parsed.success ? findBookingResource(householdId, parsed.data) : null,
+  );
+  if (membership.role !== "admin") return { error: "Only an admin can cancel someone else's booking. Ask one of them." };
+  if (found && !found.enabled) return { error: cancelRefusal.off };
+  if (!parsed.success || !found) return { error: cancelRefusal.gone };
+  // Your own goes the ordinary way, with no notice to yourself.
+  const result =
+    found.userId === user.id
+      ? await cancelBooking({ userId: user.id, householdId: household.id, bookingId: parsed.data })
+      : await cancelBookingFor({ adminId: user.id, householdId: household.id, bookingId: parsed.data });
+  refresh();
+  return result.ok ? {} : { error: cancelRefusal[result.reason] };
 }
