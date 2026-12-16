@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, inArray, isNull, lt, or } from "drizzle-orm";
-import { db } from "@/db";
-import { membership, note, noteReaction } from "@/db/schema";
+import { db, type Transaction } from "@/db";
+import { membership, note, noteReaction, user } from "@/db/schema";
+import { tell } from "@/lib/notices";
 
 // The noticeboard. Callers have already established who is asking and which household
 // they are in (see requireExtra).
@@ -26,11 +27,12 @@ export async function listNotes(householdId: string, now: Date) {
 }
 
 /** Give a note a thumbs-up, or take it back. Only a note in the caller's household. */
-export async function setReaction(householdId: string, userId: string, noteId: string, on: boolean) {
+export async function setReaction(householdId: string, userId: string, noteId: string, on: boolean): Promise<boolean> {
   const [found] = await db.select({ id: note.id }).from(note).where(and(eq(note.id, noteId), eq(note.householdId, householdId)));
-  if (!found) return;
+  if (!found) return false;
   if (on) await db.insert(noteReaction).values({ noteId, userId }).onConflictDoNothing();
   else await db.delete(noteReaction).where(and(eq(noteReaction.noteId, noteId), eq(noteReaction.userId, userId)));
+  return true;
 }
 
 async function isMember(householdId: string, userId: string) {
@@ -59,17 +61,22 @@ export async function addNote(
 }
 
 /** Tick a to-do off, or untick it. Anyone in the household can. */
-export async function setNoteDone(householdId: string, userId: string, noteId: string, done: boolean) {
-  await db
+export async function setNoteDone(householdId: string, userId: string, noteId: string, done: boolean): Promise<boolean> {
+  const changed = await db
     .update(note)
     .set(done ? { doneAt: new Date(), doneBy: userId } : { doneAt: null, doneBy: null })
-    .where(and(eq(note.id, noteId), eq(note.householdId, householdId), eq(note.isTask, true)));
+    .where(and(eq(note.id, noteId), eq(note.householdId, householdId), eq(note.isTask, true)))
+    .returning({ id: note.id });
+  return changed.length > 0;
 }
 
 /** Take a note down. Its author can, and so can an admin. */
-export async function removeNote(householdId: string, userId: string, noteId: string, isAdmin: boolean) {
-  const mine = and(eq(note.id, noteId), eq(note.householdId, householdId));
-  await db.delete(note).where(isAdmin ? mine : and(mine, eq(note.authorId, userId)));
+export async function removeNote(householdId: string, userId: string, noteId: string, isAdmin: boolean): Promise<"ok" | "gone" | "not-yours"> {
+  const here = and(eq(note.id, noteId), eq(note.householdId, householdId));
+  const removed = await db.delete(note).where(isAdmin ? here : and(here, eq(note.authorId, userId))).returning({ id: note.id });
+  if (removed.length > 0) return "ok";
+  const [still] = await db.select({ id: note.id }).from(note).where(here);
+  return still ? "not-yours" : "gone";
 }
 
 /** To-dos on the board that are this person's to do: theirs by name, still open. */
@@ -79,4 +86,30 @@ export async function listMyTasks(householdId: string, userId: string) {
     .from(note)
     .where(and(eq(note.householdId, householdId), eq(note.isTask, true), eq(note.assigneeId, userId), isNull(note.doneAt)))
     .orderBy(desc(note.createdAt));
+}
+
+/**
+ * When someone leaves, the open to-dos that were theirs become anyone's, and whoever
+ * wrote each one is told, so a job does not quietly lose its owner.
+ */
+export async function releaseTasks(tx: Transaction, householdId: string, userId: string) {
+  const released = await tx
+    .update(note)
+    .set({ assigneeId: null })
+    .where(and(eq(note.householdId, householdId), eq(note.isTask, true), eq(note.assigneeId, userId), isNull(note.doneAt)))
+    .returning({ id: note.id, authorId: note.authorId, body: note.body });
+  if (released.length === 0) return;
+  const [leaver] = await tx.select({ name: user.name }).from(user).where(eq(user.id, userId));
+  const here = await tx.select({ userId: membership.userId }).from(membership).where(eq(membership.householdId, householdId));
+  for (const task of released) {
+    if (task.authorId === userId || !here.some((member) => member.userId === task.authorId)) continue;
+    await tell(tx, {
+      householdId,
+      to: task.authorId,
+      actorId: null,
+      kind: "todo-released",
+      data: { who: leaver?.name ?? "", what: task.body.replace(/\s+/g, " ").slice(0, 60) },
+      href: `/board#${task.id}`,
+    });
+  }
 }

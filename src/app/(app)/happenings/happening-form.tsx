@@ -3,6 +3,7 @@
 import { useActionState, useState } from "react";
 import { Field, focusRing, FormError, Locked, Remaining, Saved, SubmitButton } from "@/components/ui/form";
 import { addHappeningAction, updateHappeningAction, type HappeningState } from "./actions";
+import { Draft } from "@/components/ui/draft";
 import { useT } from "@/lib/i18n/client";
 
 type Existing = { id: string; title: string; day: string; time: string; place: string; details: string };
@@ -25,6 +26,7 @@ export function HappeningForm({ today, day, existing }: { today: string; /** The
   const values = state?.values;
   return (
     <form action={formAction} noValidate className="flex flex-col gap-4">
+      {existing ? null : <Draft id="happening" saved={state?.saved} />}
       <Locked>
         <label className="flex flex-col gap-1.5">
           <span className="text-sm font-semibold">{t("What's the plan")}</span>

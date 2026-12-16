@@ -26,13 +26,16 @@ export const PICKS = [
 
 export const pickKey = (key: string) => `pick-${key}`;
 
-export type ProfileInput = { avatar: AvatarName; bio: string; avoids: string; answers: Record<string, string> };
+export type ProfileInput = { avatar: AvatarName; bio: string; allergies: string; avoids: string; answers: Record<string, string> };
 
 export async function getProfile(userId: string) {
   const [found] = await db.select().from(profile).where(eq(profile.userId, userId));
   return {
     avatar: isAvatar(found?.avatar) ? found.avatar : DEFAULT_AVATAR,
     bio: found?.bio ?? "",
+    /** What would make them ill. Shown loudly to whoever cooks. */
+    allergies: found?.allergies ?? "",
+    /** What they would rather not eat. */
     avoids: found?.avoids ?? "",
     answers: found?.answers ?? {},
   };
@@ -44,7 +47,7 @@ export async function saveProfile(userId: string, input: ProfileInput) {
     ...QUESTIONS.map((question) => [question.key, (input.answers[question.key] ?? "").trim()]).filter(([, answer]) => answer),
     ...PICKS.map((pick) => [pickKey(pick.key), input.answers[pickKey(pick.key)]]).filter(([, side]) => side === "a" || side === "b"),
   ]);
-  const values = { avatar: input.avatar, bio: input.bio, avoids: input.avoids, answers };
+  const values = { avatar: input.avatar, bio: input.bio, allergies: input.allergies, avoids: input.avoids, answers };
   await db.insert(profile).values({ userId, ...values }).onConflictDoUpdate({ target: profile.userId, set: values });
 }
 

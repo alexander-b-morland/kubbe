@@ -5,6 +5,7 @@ import { z } from "zod";
 import { addExpense, addRepayment, answerRepayment, descriptionLength, removeExpense, setSimplifyDebts, updateExpense, type ExpenseInput } from "@/lib/expenses";
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
+import { cleanText } from "@/lib/text";
 import { AMOUNT_MESSAGES, amountProblem, DESCRIPTION_LENGTH, formatAmount, parseAmount, type Split } from "@/lib/money";
 
 export type ExpenseState = (FormState & { saved?: boolean; message?: string }) | undefined;
@@ -25,7 +26,7 @@ const gone = "Some of those people don't live here any more. Reload and try agai
  * than usual only for an expense whose description already is.
  */
 function readExpense(form: FormData, me: string, currency: string, limit = DESCRIPTION_LENGTH): { input: ExpenseInput; values: Record<string, string> } | { error: string; values: Record<string, string> } {
-  const description = String(form.get("description") ?? "").replace(/\s+/g, " ").trim();
+  const description = cleanText(form.get("description"));
   const typed = String(form.get("amount") ?? "");
   const values = { description, amount: typed };
   if (!description) return { error: "Say what it was for.", values };

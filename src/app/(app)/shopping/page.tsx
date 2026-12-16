@@ -12,8 +12,8 @@ import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
 import { goingTo, listBought, listToBuy, mayRemoveItem } from "@/lib/shopping";
 import { addDays, dayInZone } from "@/lib/time";
-import { boughtItemAction, claimItemAction, removeItemAction } from "./actions";
-import { AddItemForm, PayForm } from "./shopping-forms";
+import { boughtItemAction, claimItemAction } from "./actions";
+import { AddItemForm, PayForm, RemoveItemButton } from "./shopping-forms";
 import { getT } from "@/lib/i18n/server";
 
 // This screen depends on who is signed in, so it is rendered per request.
@@ -143,14 +143,7 @@ export default async function ShoppingPage() {
                       </ActionButton>
                     ) : null}
                     {mayRemoveItem(item, user.id, admin) ? (
-                      <ActionButton
-                        look="link"
-                        about={item.name}
-                        confirm={item.ingredientId ? t`Take ${item.name} off the list? The dinner will show it as something you already have.` : t`Take ${item.name} off the list?`}
-                        action={removeItemAction.bind(null, item.id)}
-                      >
-                        {t("Remove")}
-                      </ActionButton>
+                      <RemoveItemButton itemId={item.id} name={item.name} />
                     ) : null}
                   </span>
                 </div>

@@ -4,7 +4,7 @@ import { AreaPage } from "@/components/area/area-header";
 import { Faces, Person } from "@/components/avatar/person";
 import { ActionButton } from "@/components/ui/action-button";
 import { clockLabel } from "@/lib/booking/status";
-import { describeDinnerDay, describeRuleDays, inChargeOfDinner, LOOK_AHEAD_DAYS } from "@/lib/dinner/plan";
+import { describeDinnerDay, describeRuleDays, dinnerHasStarted, inChargeOfDinner, LOOK_AHEAD_DAYS } from "@/lib/dinner/plan";
 import { listRules, listUpcomingDinners } from "@/lib/dinner/service";
 import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
@@ -26,11 +26,12 @@ export default async function DinnersPage({ searchParams }: PageProps<"/dinner">
   const { user, household, membership } = await requireExtra("dinner");
   const params = await searchParams;
   const now = new Date();
+  const nowMinutes = minutesInZone(now, household.timeZone);
   const today = dayInZone(now, household.timeZone);
   // Coming from a day on the calendar, the form starts on that day.
   const startDay = isDay(params.day) && params.day >= today ? params.day : undefined;
   const [dinners, rules, members] = await Promise.all([
-    listUpcomingDinners(household.id, today, minutesInZone(now, household.timeZone)),
+    listUpcomingDinners(household.id, today, nowMinutes),
     listRules(household.id),
     listMembers(household.id),
   ]);
@@ -45,7 +46,7 @@ export default async function DinnersPage({ searchParams }: PageProps<"/dinner">
         <h2 id="plan-heading" className="type-display text-3xl">
           {t("Plan a dinner")}
         </h2>
-        <AddDinnerForm today={today} day={startDay} />
+        <AddDinnerForm today={today} day={startDay} nowClock={clockLabel(nowMinutes)} />
       </section>
 
       <section aria-labelledby="rules-heading" className="flex flex-col gap-4" data-testid="dinner-days">
@@ -112,7 +113,7 @@ export default async function DinnersPage({ searchParams }: PageProps<"/dinner">
                   <span className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-semibold text-ink-soft">{when}</span>
                     <span className={`rounded-full border-2 border-ink px-3 py-0.5 text-sm font-bold ${mine === "in" ? "bg-ink text-paper" : ""}`}>
-                      {mine === "in" ? t("You're in") : mine === "out" ? t("You can't") : t("Are you in?")}
+                      {mine === "in" ? t("You're in") : mine === "out" ? t("You can't") : dinnerHasStarted(dinner, today, nowMinutes) ? t("Under way") : t("Are you in?")}
                     </span>
                   </span>
                   {dinner.chosenTitle ? (

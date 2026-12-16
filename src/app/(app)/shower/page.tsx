@@ -29,6 +29,7 @@ export default async function ShowerPage({ searchParams }: PageProps<"/shower">)
       room="shower"
       label={active.name}
       theme={{ mine: "bg-fjord/25", pen: "var(--color-fjord)" }}
+      isAdmin={membership.role === "admin"}
       manageHref={membership.role === "admin" ? `/settings/rules?from=shower&open=${active.id}#${active.id}` : undefined}
       resource={active}
       household={household}

@@ -1,7 +1,8 @@
 import { and, asc, eq, gt, gte, lt, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { tell } from "@/lib/notices";
 import { booking, household, membership, resource, user, type Resource } from "@/db/schema";
-import { addDays, dayInZone, instantInZone } from "@/lib/time";
+import { addDays, clockTime, dayInZone, instantInZone } from "@/lib/time";
 import { canCancel, refusalFor, withKindRule, type Refusal } from "./rules";
 
 type PgError = { code?: string; cause?: unknown };
@@ -238,21 +239,59 @@ export async function findBookingResource(householdId: string, bookingId: string
   return found ?? null;
 }
 
-/** Cancel your own booking, as long as it has not ended. */
+export type CancelResult = { ok: true } | { ok: false; reason: "gone" | "not-yours" | "ended" };
+
+/**
+ * Cancel your own booking, as long as it has not ended. A refusal says which it was:
+ * the booking is gone (cancelled already, or never there), it is someone else's, or it
+ * is over.
+ */
 export async function cancelBooking(input: {
   userId: string;
   householdId: string;
   bookingId: string;
   now?: Date;
-}): Promise<{ ok: boolean }> {
+}): Promise<CancelResult> {
   const { userId, householdId, bookingId, now = new Date() } = input;
   const [found] = await db
     .select({ userId: booking.userId, endsAt: booking.endsAt })
     .from(booking)
     .where(and(eq(booking.id, bookingId), eq(booking.householdId, householdId)))
     .limit(1);
-  if (!found || !canCancel(found, userId, now)) return { ok: false };
+  if (!found) return { ok: false, reason: "gone" };
+  if (found.userId !== userId) return { ok: false, reason: "not-yours" };
+  if (!canCancel(found, userId, now)) return { ok: false, reason: "ended" };
 
-  await db.delete(booking).where(and(eq(booking.id, bookingId), eq(booking.userId, userId)));
-  return { ok: true };
+  const removed = await db.delete(booking).where(and(eq(booking.id, bookingId), eq(booking.userId, userId))).returning({ id: booking.id });
+  return removed.length > 0 ? { ok: true } : { ok: false, reason: "gone" };
+}
+
+/**
+ * An admin cancels someone else's booking that has not ended: for the roommate who
+ * booked and then left town. The person is told, in the same transaction, who did it
+ * and which slot it was. The caller has already checked that whoever asks is an admin.
+ */
+export async function cancelBookingFor(input: { adminId: string; householdId: string; bookingId: string; now?: Date }): Promise<CancelResult> {
+  const { adminId, householdId, bookingId, now = new Date() } = input;
+  return db.transaction(async (tx): Promise<CancelResult> => {
+    const [home] = await tx.select({ timeZone: household.timeZone }).from(household).where(eq(household.id, householdId)).for("share");
+    const [found] = await tx
+      .select({ userId: booking.userId, startsAt: booking.startsAt, endsAt: booking.endsAt, name: resource.name, kind: resource.kind })
+      .from(booking)
+      .innerJoin(resource, eq(booking.resourceId, resource.id))
+      .where(and(eq(booking.id, bookingId), eq(booking.householdId, householdId)))
+      .for("update", { of: booking });
+    if (!home || !found) return { ok: false, reason: "gone" };
+    if (found.endsAt <= now) return { ok: false, reason: "ended" };
+    await tx.delete(booking).where(eq(booking.id, bookingId));
+    await tell(tx, {
+      householdId,
+      to: found.userId,
+      actorId: adminId,
+      kind: "booking-cancelled",
+      data: { what: found.name, day: dayInZone(found.startsAt, home.timeZone), time: clockTime(found.startsAt, home.timeZone) },
+      href: found.kind === "shower" ? "/shower" : "/laundry",
+    });
+    return { ok: true };
+  });
 }

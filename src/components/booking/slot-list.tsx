@@ -10,7 +10,7 @@ export type SlotRow = {
   key: string;
   time: string;
   state: "free" | "mine" | "taken" | "blocked";
-  /** For a slot you have: the booking, and whether it can still be cancelled. */
+  /** For a slot you have: the booking, and whether it can still be cancelled. For a roommate's slot it is set only for an admin, who may cancel it for them. */
   bookingId?: string;
   cancellable?: boolean;
   /** For a slot somebody else has. */
@@ -30,6 +30,8 @@ type Props = {
   mineClassName?: string;
   book: (startsAt: string) => Promise<ActionResult>;
   cancel: (bookingId: string) => Promise<ActionResult>;
+  /** For an admin: cancel a roommate's booking. They are told who did it. */
+  cancelFor?: (bookingId: string) => Promise<ActionResult>;
 };
 
 // What a press does to a row before the server has answered. "back" undoes it at once
@@ -41,7 +43,7 @@ const focusRing = "outline-none focus-visible:ring-4 focus-visible:ring-fjord fo
 const unreachable = m("Couldn't reach Kubbe. Check your connection and try again.");
 
 /** The ladder of slots for one day. Booking is like signing a sheet: your time gets circled. */
-export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: Props) {
+export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel, cancelFor }: Props) {
   const t = useT();
   const [, startTransition] = useTransition();
   const [shown, change] = useOptimistic<ShownRow[], Change>(rows, (current, { key, to }) =>
@@ -87,7 +89,7 @@ export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: 
         setDrawn((previous) => new Set([...previous].filter((key) => key !== row.key)));
         setSaid(message);
       } else {
-        setSaid(to === "booking" ? t`Booked ${row.time}.` : t`Cancelled ${row.time}.`);
+        setSaid(to === "booking" ? t`Booked ${row.time}.` : row.state === "taken" ? t`Cancelled ${row.time} for ${row.name ?? ""}.` : t`Cancelled ${row.time}.`);
       }
     });
   }
@@ -100,7 +102,10 @@ export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: 
   function onCancel(row: SlotRow) {
     const bookingId = row.bookingId;
     setAsking(null);
-    if (bookingId) run(row, "leaving", () => cancel(bookingId));
+    if (!bookingId) return;
+    if (row.state === "taken") {
+      if (cancelFor) run(row, "leaving", () => cancelFor(bookingId));
+    } else run(row, "leaving", () => cancel(bookingId));
   }
 
   return (
@@ -121,6 +126,9 @@ export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: 
           const mine = row.state === "mine" || booking;
           const pen = leaving ? "pen-circle--erase" : drawn.has(row.key) ? "pen-circle--draw" : "";
           const question = asking === row.key && row.state === "mine" && !leaving;
+          // An admin's way to free a slot for someone who booked and is away.
+          const theirs = row.state === "taken" && Boolean(row.bookingId && cancelFor) && !leaving;
+          const questionForThem = asking === row.key && theirs;
           return (
             <li
               key={row.key}
@@ -140,7 +148,7 @@ export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: 
                 </span>
 
                 <span className="flex min-w-0 flex-col">
-                  {row.state === "taken" ? (
+                  {row.state === "taken" && !leaving ? (
                     <span className="flex items-center gap-2 font-semibold">
                       <span aria-hidden="true" className="size-3 shrink-0 rounded-full" style={{ backgroundColor: row.colour }} />
                       <span className="truncate">{row.name}</span>
@@ -179,6 +187,35 @@ export function SlotList({ rows, mineClassName = "bg-fjord/25", book, cancel }: 
                     className={`ml-auto h-11 shrink-0 rounded-full border-2 border-ink px-4 font-bold ${focusRing}`}
                   >
                     {t("Cancel")}
+                  </button>
+                ) : null}
+
+                {questionForThem ? (
+                  <span className="ml-auto flex flex-wrap justify-end gap-2">
+                    <button type="button" onClick={() => setAsking(null)} className={`h-11 rounded-full border-2 border-ink px-4 font-bold ${focusRing}`}>
+                      {t("Keep it")}
+                    </button>
+                    <button
+                      type="button"
+                      autoFocus
+                      onClick={() => onCancel(row)}
+                      className={`min-h-11 rounded-full border-2 border-barn bg-barn px-4 text-left font-bold text-paper ${focusRing}`}
+                    >
+                      {t`Cancel ${row.time} for ${row.name ?? ""}? They will be told.`}
+                    </button>
+                  </span>
+                ) : theirs ? (
+                  <button
+                    type="button"
+                    data-testid="cancel-for"
+                    onClick={() => {
+                      acted.current = row.key;
+                      setAsking(row.key);
+                    }}
+                    aria-label={t`Cancel ${row.time} for ${row.name ?? ""}`}
+                    className={`ml-auto min-h-11 shrink-0 rounded-full border-2 border-ink px-4 text-sm font-bold ${focusRing}`}
+                  >
+                    {t`Cancel for ${row.name ?? ""}`}
                   </button>
                 ) : null}
 

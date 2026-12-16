@@ -11,9 +11,11 @@ import { getLocale, getT, rememberLocale, savedLocale, saveLocale } from "@/lib/
 import { isJoinCode, normaliseJoinCode } from "@/lib/join-code";
 import { allowAll, allowAttempt, clientAddress, signInLimits, tooManyAttempts } from "@/lib/rate-limit";
 import { safeNextPath } from "@/lib/session";
+import { line } from "@/lib/text";
+import { problemIn } from "@/lib/validation";
 
 const signUpSchema = z.object({
-  name: z.string().trim().min(1, "Enter your name.").max(60, "Keep your name under 60 characters."),
+  name: line("Enter your name.").pipe(z.string().min(1, "Enter your name.").max(60, "Keep your name under 60 characters.")),
   email: z.email("Enter a valid email address.").trim().toLowerCase(),
   password: z.string().min(8, "Use at least 8 characters for your password.").max(128, "Use at most 128 characters for your password."),
 });
@@ -72,7 +74,7 @@ export async function signUp(_previous: FormState, form: FormData): Promise<Form
 export async function signIn(_previous: FormState, form: FormData): Promise<FormState> {
   const values = { email: text(form, "email") };
   const parsed = signInSchema.safeParse({ ...values, password: text(form, "password") });
-  if (!parsed.success) return { error: parsed.error.issues[0].message, values };
+  if (!parsed.success) return { error: problemIn(parsed.error), values };
   // Guessing passwords is slowed down. See signInLimits for what is counted, and why a
   // stranger who knows an address can no longer lock its owner out.
   if (!(await allowAll(signInLimits(parsed.data.email, await clientAddress())))) return { error: tooManyAttempts, values };
@@ -84,7 +86,15 @@ export async function signIn(_previous: FormState, form: FormData): Promise<Form
     // Only a refusal from the auth library means the details were wrong.
     // Anything else is our fault, and goes to the error screen.
     if (error instanceof APIError && (error.status === "UNAUTHORIZED" || error.statusCode === 401)) {
-      return { error: "Wrong email or password. Check both and try again.", values };
+      // On an invitation, the same words would leave someone who has no account yet stuck.
+      // Said to everyone who gets it wrong there, so it tells nobody whether the address has one.
+      const invited = safeNextPath(form.get("next"), "").startsWith("/join/");
+      return {
+        error: invited
+          ? "Wrong email or password. Check both and try again. No account yet? Create one with this invitation."
+          : "Wrong email or password. Check both and try again.",
+        values,
+      };
     }
     throw error;
   }

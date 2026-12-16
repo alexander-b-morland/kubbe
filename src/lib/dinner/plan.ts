@@ -1,5 +1,6 @@
 import { addDays, describeDay } from "@/lib/time";
 import { en, m, type Translate } from "@/lib/i18n";
+import { cleanText } from "@/lib/text";
 
 // Pure dinner rules: which days get a dinner, how ideas are ranked, how typed
 // ingredients are read. Nothing here touches the database.
@@ -26,6 +27,11 @@ export function inChargeOfDinner(dinner: { plannedBy: string | null; cookId: str
   if (isAdmin) return true;
   if (dinner.plannedBy !== null) return dinner.plannedBy === userId;
   return dinner.cookId === userId;
+}
+
+/** Has a dinner's time come? From then on nobody is asked whether they are in. */
+export function dinnerHasStarted(dinner: { day: string; time: number }, today: string, nowMinutes: number): boolean {
+  return dinner.day < today || (dinner.day === today && dinner.time <= nowMinutes);
 }
 
 /** 1 is Monday, 7 is Sunday, for a calendar date. */
@@ -71,7 +77,7 @@ export function parseIngredients(text: string): string[] {
   const seen = new Set<string>();
   const found: string[] = [];
   for (const part of text.split(/[\n,;]+/)) {
-    const name = part.replace(/^[\s\-*•]+/, "").replace(/\s+/g, " ").trim().slice(0, INGREDIENT_LENGTH);
+    const name = cleanText(cleanText(part).replace(/^[\s\-*•]+/, "").slice(0, INGREDIENT_LENGTH));
     const key = name.toLowerCase();
     if (!name || seen.has(key)) continue;
     seen.add(key);

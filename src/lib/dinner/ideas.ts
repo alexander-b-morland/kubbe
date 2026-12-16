@@ -2,7 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { env } from "@/lib/env";
-import { needsFromCookbook, pickFromCookbook, type DishIdea } from "./cookbook";
+import { cleanText } from "@/lib/text";
+import { inLanguage, pickFromCookbook, recipeFor, ruledOut, type DishIdea } from "./cookbook";
 import { INGREDIENT_LENGTH, TITLE_LENGTH } from "./plan";
 
 // Dinner help from Claude: a few dishes that fit who is coming, and what a dish needs.
@@ -66,7 +67,8 @@ Write the ingredients in ${languageName[language]}.
 
 ${dataNote}`;
 
-const tidy = (text: string, length: number) => text.replace(/\s+/g, " ").trim().slice(0, length);
+// What Claude writes is cleaned like anything typed: it is shown, and may be stored.
+const tidy = (text: string, length: number) => cleanText(cleanText(text).slice(0, length));
 
 /** What roommates wrote, flattened to one line each, so an entry cannot pass itself off as another part of the request. */
 const lines = (items: readonly string[]) => items.map((item) => tidy(item, 120)).filter(Boolean);
@@ -140,7 +142,8 @@ export async function suggestDishes(input: IdeasInput): Promise<Ideas> {
       report("Dinner ideas", error);
     }
   }
-  return { ideas: pickFromCookbook(input.avoids, [...input.recent, ...input.already], IDEA_COUNT), source: "cookbook" };
+  // The cookbook is English; its dishes are handed over in the reader's language.
+  return { ideas: pickFromCookbook(input.avoids, [...input.recent, ...input.already], IDEA_COUNT).map((idea) => inLanguage(idea, input.language)), source: "cookbook" };
 }
 
 const needsShape = z.object({ ingredients: z.array(z.string()) });
@@ -164,6 +167,6 @@ export async function suggestNeeds(input: { title: string; avoids: readonly stri
       report("What a dish needs", error);
     }
   }
-  const known = needsFromCookbook(title);
-  return known ? { ingredients: known, source: "cookbook" } : null;
+  const known = recipeFor(title, [...ruledOut(input.avoids)]);
+  return known ? { ingredients: inLanguage(known, input.language).ingredients, source: "cookbook" } : null;
 }

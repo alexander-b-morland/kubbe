@@ -5,6 +5,7 @@ import { SplitFields } from "@/components/money/split-fields";
 import { Field, FormError, Locked, Saved, selectLook, SubmitButton } from "@/components/ui/form";
 import { DESCRIPTION_LENGTH, formatAmount } from "@/lib/money";
 import { addExpenseAction, updateExpenseAction, type ExpenseState } from "./actions";
+import { Draft } from "@/components/ui/draft";
 import { useT } from "@/lib/i18n/client";
 
 type Person = { userId: string; name: string };
@@ -37,6 +38,7 @@ export function ExpenseForm({
   const payers = existing && !people.some((person) => person.userId === existing.paidBy) ? [...people, { userId: existing.paidBy, name: existing.paidByName ?? t("Someone who moved out") }] : people;
   return (
     <form key={existing ? JSON.stringify(existing) : "new"} action={formAction} noValidate className="flex flex-col gap-4">
+      {existing ? null : <Draft id="expense" saved={state?.saved} />}
       <Locked>
       <Field
         label={t("What was it for")}

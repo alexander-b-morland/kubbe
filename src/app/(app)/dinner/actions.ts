@@ -27,12 +27,15 @@ import {
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
 import { allowAttempt } from "@/lib/rate-limit";
-import { claimAllForDish, setBought, setClaim } from "@/lib/shopping";
-import { addDays, dayInZone, daysBetween, isDay } from "@/lib/time";
+import { boughtRefusals, claimAllForDish, claimRefusals, setBought, setClaim } from "@/lib/shopping";
+import { cleanText } from "@/lib/text";
+import { addDays, dayInZone, daysBetween, isDay, minutesInZone } from "@/lib/time";
 
 export type DinnerState = (FormState & { saved?: boolean }) | undefined;
 
 const notYours = "That is for whoever planned this dinner, or an admin. Ask one of them.";
+
+const goneNeed = "That is no longer on the dish.";
 
 const idSchema = z.uuid();
 const isId = (value: unknown): value is string => idSchema.safeParse(value).success;
@@ -70,6 +73,10 @@ export async function addDinnerAction(_previous: DinnerState, form: FormData): P
   const ahead = daysBetween(today, values.day);
   if (ahead < 0) return { error: "That day has passed. Pick today or later.", values };
   if (ahead > 90) return { error: `Pick a day before ${addDays(today, 91)}.`, values };
+  // Today, only a time still to come: a dinner planned for an hour ago would ask everyone to answer about the past.
+  if (ahead === 0 && time <= minutesInZone(new Date(), household.timeZone)) {
+    return { error: "That time has already passed today. Pick a later time, or another day.", values };
+  }
 
   const result = await addDinner(household.id, user.id, values.day, time, form.get("in") === "on", membership.role === "admin");
   if (result === "taken") return { error: "There is already a dinner that day. Open it from the list above.", values };
@@ -92,9 +99,9 @@ export async function cancelDinnerAction(dinnerId: string, cancelled: boolean): 
 
 export async function goingAction(dinnerId: string, going: boolean): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(dinnerId)) await setGoing(household.id, user.id, dinnerId, going === true);
+  const result = isId(dinnerId) ? await setGoing(household.id, user.id, dinnerId, going === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: "That dinner is gone." } : { saved: true };
 }
 
 export async function dutyAction(dinnerId: string, duty: "cook" | "cleaner", take: boolean): Promise<DinnerState> {
@@ -124,7 +131,7 @@ async function putUp(dinnerId: string, title: string, ingredients: readonly stri
 
 /** Suggest a dish, with what it needs. */
 export async function addDishAction(dinnerId: string, _previous: DinnerState, form: FormData): Promise<DinnerState> {
-  const values = { title: String(form.get("title") ?? "").trim(), ingredients: String(form.get("ingredients") ?? "") };
+  const values = { title: cleanText(form.get("title")), ingredients: String(form.get("ingredients") ?? "") };
   if (!isId(dinnerId)) return { error: "That dinner is gone." };
   if (values.ingredients.length > 2000) return { error: "That is a long list. Keep it to the main ingredients.", values };
   const ingredients = parseIngredients(values.ingredients);
@@ -138,7 +145,7 @@ export async function addIdeaAction(dinnerId: string, title: string, ingredients
     return { error: "That idea could not be added. Type it in instead." };
   }
   const clean = parseIngredients(ingredients.filter((name) => typeof name === "string").map((name) => name.slice(0, INGREDIENT_LENGTH)).join("\n"));
-  const name = title.trim();
+  const name = cleanText(title);
   const problem = dishProblem(name, clean) ?? (await putUp(dinnerId, name, clean, true));
   return problem ? { error: problem } : { saved: true };
 }
@@ -181,7 +188,7 @@ export type NeedsState = { ingredients?: string[]; source?: "claude" | "cookbook
  */
 export async function needsAction(dinnerId: string, title: string): Promise<NeedsState> {
   const { user, household } = await requireExtra("dinner");
-  if (!isId(dinnerId) || typeof title !== "string" || title.trim().length < 3 || title.length > TITLE_LENGTH) return undefined;
+  if (!isId(dinnerId) || typeof title !== "string" || cleanText(title).length < 3 || title.length > TITLE_LENGTH) return undefined;
   const allowed =
     (await allowAttempt(`dinner-needs:user:${user.id}`, 60, 86_400)) &&
     (await allowAttempt(`dinner-needs:${household.id}`, 150, 86_400)) &&
@@ -196,16 +203,18 @@ export async function needsAction(dinnerId: string, title: string): Promise<Need
 
 export async function removeDishAction(dishId: string): Promise<DinnerState> {
   const { user, household, membership } = await requireExtra("dinner");
-  if (isId(dishId)) await removeDish(household.id, user.id, dishId, membership.role === "admin");
+  const result = isId(dishId) ? await removeDish(household.id, user.id, dishId, membership.role === "admin") : "gone";
+  if (result === "not-yours") return { error: "That idea is not yours to take down. Ask whoever suggested it, or an admin." };
+  if (result === "decided") return { error: "That is the dish that was decided on. Whoever planned the dinner, or an admin, can open the vote again." };
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: "That dish is gone." } : { saved: true };
 }
 
 export async function voteAction(dishId: string, vote: boolean): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(dishId)) await setVote(household.id, user.id, dishId, vote === true);
+  const result = isId(dishId) ? await setVote(household.id, user.id, dishId, vote === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: "That dish is gone." } : { saved: true };
 }
 
 /** Settle on a dish, or open the vote again with no dish: for whoever planned the dinner, or an admin. */
@@ -239,36 +248,36 @@ export async function addIngredientAction(dishId: string, _previous: DinnerState
 /** Take an ingredient off a dish, for one that was added by mistake. */
 export async function removeIngredientAction(ingredientId: string): Promise<DinnerState> {
   const { household } = await requireExtra("dinner");
-  if (isId(ingredientId)) await removeIngredient(household.id, ingredientId);
+  const result = isId(ingredientId) ? await removeIngredient(household.id, ingredientId) : "gone";
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: goneNeed } : { saved: true };
 }
 
 export async function atHomeAction(ingredientId: string, atHome: boolean): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(ingredientId)) await setAtHome(household.id, user.id, ingredientId, atHome === true);
+  const result = isId(ingredientId) ? await setAtHome(household.id, user.id, ingredientId, atHome === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: goneNeed } : { saved: true };
 }
 
 /** "I'll buy it" for something a dinner needs. The same claim the shopping list shows. */
 export async function claimIngredientAction(itemId: string, claim: boolean): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(itemId)) await setClaim(household.id, user.id, itemId, claim === true);
+  const result = isId(itemId) ? await setClaim(household.id, user.id, itemId, claim === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "ok" ? { saved: true } : { error: claimRefusals[result] };
 }
 
 export async function claimAllAction(dishId: string): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(dishId)) await claimAllForDish(household.id, user.id, dishId);
+  const taken = isId(dishId) ? await claimAllForDish(household.id, user.id, dishId) : 0;
   refresh();
-  return { saved: true };
+  return taken === 0 ? { error: "There was nothing left to take. Everything already has a buyer." } : { saved: true };
 }
 
 export async function gotIngredientAction(itemId: string, bought: boolean): Promise<DinnerState> {
   const { user, household } = await requireExtra("dinner");
-  if (isId(itemId)) await setBought(household.id, user.id, itemId, bought === true);
+  const result = isId(itemId) ? await setBought(household.id, user.id, itemId, bought === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "ok" ? { saved: true } : { error: boughtRefusals[result] };
 }

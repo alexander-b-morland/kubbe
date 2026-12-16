@@ -26,13 +26,33 @@ describe("describeNotice", () => {
     expect(describeNotice({ kind: "made-admin", actorId: "gone", data: {} }, nameOf)).toMatch(/^Someone who moved out made you/);
   });
 
+  // The values a kind's sentence needs; a kind that needs none is not listed.
+  const sample: Record<string, Record<string, string | number>> = {
+    "booking-cancelled": { what: "Shower", day: "2026-12-01", time: "07:20" },
+    "todo-released": { who: "Kari", what: "Buy bulbs" },
+  };
+
+  it("says which booking an admin cancelled", () => {
+    expect(describeNotice({ kind: "booking-cancelled", actorId: "kari", data: sample["booking-cancelled"] }, nameOf)).toBe(
+      "Kari cancelled your booking of Shower, Tue 1 Dec at 07:20.",
+    );
+  });
+
+  it("says a to-do is for anyone when its owner moved out", () => {
+    expect(describeNotice({ kind: "todo-released", actorId: null, data: sample["todo-released"] }, nameOf)).toBe(
+      'Kari moved out, so the to-do "Buy bulbs" is now for anyone.',
+    );
+  });
+
   it("has a sentence for every kind, in Norwegian too", () => {
     const nb = translator("nb");
     for (const kind of NOTICE_KINDS) {
-      const english = describeNotice({ kind, actorId: "kari", data: {} }, nameOf);
-      const norwegian = describeNotice({ kind, actorId: "kari", data: {} }, nameOf, nb);
+      const data = sample[kind] ?? {};
+      const english = describeNotice({ kind, actorId: "kari", data }, nameOf);
+      const norwegian = describeNotice({ kind, actorId: "kari", data }, nameOf, nb);
       expect(english).toContain("Kari");
       expect(norwegian).toContain("Kari");
+      expect(english).not.toBeNull();
       expect(norwegian).not.toBe(english);
     }
   });

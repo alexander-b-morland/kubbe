@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ForgetDrafts } from "@/components/ui/draft";
 import { LanguageSwitch } from "@/components/language-switch";
 import { KubbeLogo } from "@/components/logo/kubbe-logo";
 import { getT } from "@/lib/i18n/server";
@@ -13,6 +14,7 @@ export default async function AuthLayout({ children }: LayoutProps<"/">) {
         </Link>
         <LanguageSwitch />
       </div>
+      <ForgetDrafts />
       {children}
     </main>
   );

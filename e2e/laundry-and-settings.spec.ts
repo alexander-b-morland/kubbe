@@ -221,7 +221,7 @@ test("an admin sets the rules, then washes and dries", async ({ browser }) => {
   await knut.getByRole("button", { name: "Nuts", exact: true }).click();
   await expect(knut.locator('input[name="avoids"]')).toHaveValue("Vegetarian, Nuts");
   await knut.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(knut.getByRole("status")).toHaveText("Saved");
+  await expect(knut.getByText("Saved", { exact: true }).filter({ visible: true })).toBeVisible();
   await knut.screenshot(shot("p1-profile-edit"));
   // Ida sees it on his page.
   await openHousehold(ida);
@@ -311,5 +311,5 @@ test("an admin sets the rules, then washes and dries", async ({ browser }) => {
   await ida.goto("/profile");
   await leave(ida, "Leave and cancel your bookings?");
   await expect(ida).toHaveURL(/\/onboarding\?left=1$/);
-  await expect(ida.getByRole("status")).toContainText("You've left your household");
+  await expect(ida.getByRole("status").filter({ hasText: "You've left your household" })).toBeVisible();
 });

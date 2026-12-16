@@ -8,12 +8,12 @@ import { ActionButton } from "@/components/ui/action-button";
 import { isFresh, Struck } from "@/components/ui/strike";
 import { clockLabel } from "@/lib/booking/status";
 import { ruledOut } from "@/lib/dinner/cookbook";
-import { describeDinnerDay, inChargeOfDinner, rankDishes } from "@/lib/dinner/plan";
+import { describeDinnerDay, dinnerHasStarted, inChargeOfDinner, rankDishes } from "@/lib/dinner/plan";
 import { avoidsOfThoseComing, getDinner, type DinnerDetail } from "@/lib/dinner/service";
 import { requireExtra } from "@/lib/extras-guard";
 import { listMembers } from "@/lib/households";
 import { listNames } from "@/lib/names";
-import { dayInZone } from "@/lib/time";
+import { dayInZone, minutesInZone } from "@/lib/time";
 import {
   atHomeAction,
   cancelDinnerAction,
@@ -135,6 +135,10 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
   // What those eating, and whoever is looking, do not eat: shown to the cook, and used for the offers.
   const table = await avoidsOfThoseComing(household.id, [...dinner.going, user.id]);
   const cannotHave = [...ruledOut(table.avoids)];
+  // Allergies of the people who are in: said first and loudly, to whoever cooks and to everyone else.
+  const allergies = table.allergies.filter((allergy) => dinner.going.includes(allergy.userId));
+  // Once its time has come, a dinner no longer asks anyone whether they are in.
+  const started = dinnerHasStarted(dinner, today, minutesInZone(now, household.timeZone));
 
   const duties = [
     { duty: "cook" as const, title: t("Cooking"), holder: dinner.cookId, take: t("I'll cook"), doing: t("cooking") },
@@ -252,6 +256,25 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
 
   return (
     <AreaPage area="dinner" eyebrow={when} back={BACK} title={chosen ? chosen.title : t("What's for dinner?")} aside={dishSide}>
+      {allergies.length > 0 ? (
+        <section aria-labelledby="allergies-heading" className="flex flex-col gap-2 rounded-3xl border-4 border-barn bg-barn p-5 text-paper" data-testid="allergies">
+          <h2 id="allergies-heading" className="type-display text-3xl">
+            {t("Allergies at the table")}
+          </h2>
+          <p className="font-semibold">
+            {dinner.cookId === user.id ? t("You are cooking. Check every ingredient against these.") : t("Whoever cooks: check every ingredient against these.")}
+          </p>
+          <ul className="flex flex-col gap-1">
+            {allergies.map((allergy) => (
+              <li key={allergy.userId} className="flex flex-wrap items-baseline gap-x-2 text-xl font-bold break-words">
+                <span>{who(allergy.userId)}:</span>
+                <span>{allergy.text}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
       <section aria-labelledby="stands-heading" className="flex flex-col gap-1 rounded-3xl bg-salmon/25 p-5" data-testid="stands">
         <h2 id="stands-heading" className="type-display text-2xl">
           {t("Where this dinner stands")}
@@ -302,18 +325,23 @@ export default async function DinnerPage({ params }: PageProps<"/dinner/[id]">) 
         {waiting.length > 0 ? (
           <p className="text-ink-soft">{t("No answer yet from ")}{listNames(waiting.map((member) => member.userId), user.id, nameOf, t, true)}.</p>
         ) : null}
-        {table.avoids.length > 0 ? (
+        {table.preferences.length > 0 ? (
           <p data-testid="avoids">
-            <span className="font-semibold">{t("For the cook:")}</span>{t` someone at the table doesn't eat ${table.avoids.join("; ")}`}.
+            <span className="font-semibold">{t("For the cook:")}</span>{t` someone at the table doesn't eat ${table.preferences.join("; ")}`}.
+          </p>
+        ) : null}
+        {started ? (
+          <p className="text-ink-soft" data-testid="started">
+            {t("This dinner's time has come, so nobody is asked to answer any more.")}
           </p>
         ) : null}
         <div className="flex flex-wrap gap-2">
-          {mine !== "in" ? (
+          {started ? null : mine !== "in" ? (
             <ActionButton look="filled" align="start" label={t("I'm in for this dinner")} action={goingAction.bind(null, dinner.id, true)}>
               {mine === "out" ? t("I'm in after all") : t("I'm in")}
             </ActionButton>
           ) : null}
-          {mine !== "out" ? (
+          {!started && mine !== "out" ? (
             <ActionButton align="start" label={t("I'm not coming to this dinner")} action={goingAction.bind(null, dinner.id, false)}>
               {mine === "in" ? t("Can't after all") : t("Not this time")}
             </ActionButton>

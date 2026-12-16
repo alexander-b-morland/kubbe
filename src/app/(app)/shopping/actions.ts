@@ -6,10 +6,13 @@ import { hasExtra } from "@/lib/extras";
 import { getT } from "@/lib/i18n/server";
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
+import { cleanText } from "@/lib/text";
 import { AMOUNT_MESSAGES, amountProblem, parseAmount } from "@/lib/money";
-import { addItem, ITEM_LENGTH, MAX_ITEMS, payForBought, removeItem, setBought, setClaim } from "@/lib/shopping";
+import { addItem, ITEM_LENGTH, MAX_ITEMS, payForBought, removeItem, restoreItem, setBought, setClaim, boughtRefusals, claimRefusals } from "@/lib/shopping";
 
-export type ShoppingState = (FormState & { saved?: boolean }) | undefined;
+export type ShoppingState = (FormState & { saved?: boolean; message?: string; /** What was just taken off the list, for "Undo". */ removed?: { id: string; name: string } }) | undefined;
+
+const goneFromList = "That is no longer on the list.";
 
 const idSchema = z.uuid();
 
@@ -22,7 +25,7 @@ function refresh() {
 
 export async function addItemAction(_previous: ShoppingState, form: FormData): Promise<ShoppingState> {
   const { user, household } = await requireExtra("shopping");
-  const name = String(form.get("name") ?? "").replace(/\s+/g, " ").trim();
+  const name = cleanText(form.get("name"));
   if (!name) return { error: "Write what to buy." };
   if (name.length > ITEM_LENGTH) return { error: `Keep it under ${ITEM_LENGTH} characters.`, values: { name } };
   const result = await addItem(household.id, user.id, name);
@@ -34,26 +37,38 @@ export async function addItemAction(_previous: ShoppingState, form: FormData): P
 
 export async function claimItemAction(itemId: string, claim: boolean): Promise<ShoppingState> {
   const { user, household } = await requireExtra("shopping");
-  if (idSchema.safeParse(itemId).success) await setClaim(household.id, user.id, itemId, claim === true);
+  const result = idSchema.safeParse(itemId).success ? await setClaim(household.id, user.id, itemId, claim === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "ok" ? { saved: true } : { error: claimRefusals[result] };
 }
 
 export async function boughtItemAction(itemId: string, bought: boolean): Promise<ShoppingState> {
   const { user, household } = await requireExtra("shopping");
-  if (idSchema.safeParse(itemId).success) await setBought(household.id, user.id, itemId, bought === true);
+  const result = idSchema.safeParse(itemId).success ? await setBought(household.id, user.id, itemId, bought === true) : "gone";
   refresh();
-  return { saved: true };
+  return result === "ok" ? { saved: true } : { error: boughtRefusals[result] };
 }
 
 export async function removeItemAction(itemId: string): Promise<ShoppingState> {
   const { user, household, membership } = await requireExtra("shopping");
-  const result = idSchema.safeParse(itemId).success ? await removeItem(household.id, user.id, itemId, membership.role === "admin") : "gone";
+  const removed = idSchema.safeParse(itemId).success ? await removeItem(household.id, user.id, itemId, membership.role === "admin") : ({ result: "gone" } as const);
   // Refused: the screen is left as it was, so the reason stays beside the button that was
   // pressed. A fresh screen has no such button to hang it on; it catches up by itself.
-  if (result === "theirs") return { error: "Someone else is buying that, or has bought it. Ask them or an admin to take it off." };
+  if (removed.result === "theirs") return { error: "Someone else is buying that, or has bought it. Ask them or an admin to take it off." };
   refresh();
-  if (result === "gone") return { error: "That is no longer on the list." };
+  if (removed.result !== "ok") return { error: goneFromList };
+  // No question first: the screen offers "Undo" for a few seconds instead.
+  return { saved: true, removed: { id: itemId, name: removed.name } };
+}
+
+/** "Undo" after taking something off the list: it comes back as it was. Only for whoever removed it. */
+export async function restoreItemAction(itemId: string): Promise<ShoppingState> {
+  const { user, household } = await requireExtra("shopping");
+  const result = idSchema.safeParse(itemId).success ? await restoreItem(household.id, user.id, itemId) : "too-late";
+  refresh();
+  if (result === "too-late") return { error: "That can no longer be put back. Add it again instead." };
+  if (result === "already") return { error: "That is already back on the list." };
+  if (result === "not-needed") return { error: "The dinner it was for has changed and no longer needs it." };
   return { saved: true };
 }
 

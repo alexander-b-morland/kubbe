@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
 import { and, asc, count, eq, gt, inArray, ne } from "drizzle-orm";
 import { db, type Transaction } from "@/db";
-import { booking, happening, household, membership, removalNotice, resource, user } from "@/db/schema";
+import { booking, cleaningArea, cleaningTakeover, happening, household, membership, removalNotice, resource, user } from "@/db/schema";
+import { releaseTasks } from "@/lib/board";
+import { forgetReplies } from "@/lib/happenings";
 import { noLongerFitting, planZoneChange, reanchor } from "@/lib/booking/changes";
 import { DEFAULT_BOOK_AHEAD_DAYS, DEFAULT_RESOURCES } from "@/lib/booking/defaults";
 import { kindRule, type KindRule } from "@/lib/booking/rules";
@@ -325,7 +327,16 @@ export async function removeMember(householdId: string, userId: string, options:
     // Keep everyone else's cleaning turn for this period where it is.
     await pinCurrentTurns(tx, householdId, dayInZone(new Date(), locked.timeZone));
     await tx.delete(booking).where(and(eq(booking.householdId, householdId), eq(booking.userId, userId)));
-    await releaseDinnerDuties(tx, householdId, userId);
+    const now = new Date();
+    await releaseDinnerDuties(tx, householdId, userId, dayInZone(now, locked.timeZone));
+    await forgetReplies(tx, householdId, userId, now);
+    await releaseTasks(tx, householdId, userId);
+    // Turns they took over, or that were pinned to them, would be theirs again if they
+    // moved back in. Everyone else's are pinned above, so this moves nobody's turn.
+    const rooms = await tx.select({ id: cleaningArea.id }).from(cleaningArea).where(eq(cleaningArea.householdId, householdId));
+    if (rooms.length > 0) {
+      await tx.delete(cleaningTakeover).where(and(eq(cleaningTakeover.userId, userId), inArray(cleaningTakeover.areaId, rooms.map((room) => room.id))));
+    }
     // What they were told here ("Kari made you an admin") is no longer theirs to read.
     await forgetNotices(tx, householdId, userId);
     // Their debts stay behind, so their name does too.

@@ -7,6 +7,7 @@ import { Field, focusRing } from "@/components/ui/form";
 import { SavableForm } from "@/components/ui/savable-form";
 import { saveProfileAction } from "./actions";
 import { m } from "@/lib/i18n";
+import { Draft } from "@/components/ui/draft";
 import { useT } from "@/lib/i18n/client";
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
   taken: readonly { colour: string; name: string }[];
   avatar: AvatarName;
   bio: string;
+  allergies: string;
   avoids: string;
   questions: readonly { key: string; ask: string }[];
   picks: readonly { key: string; a: string; b: string }[];
@@ -41,7 +43,7 @@ export function ProfileForm(props: Props) {
   const [avatar, setAvatar] = useState(props.avatar);
   const [name, setName] = useState(props.name);
   const avoids = useRef<HTMLInputElement>(null);
-  const stored = JSON.stringify([props.name, props.colour, props.avatar, props.bio, props.avoids, props.answers]);
+  const stored = JSON.stringify([props.name, props.colour, props.avatar, props.bio, props.allergies, props.avoids, props.answers]);
   // Once every colour is in use, sharing one is allowed.
   const allTaken = props.colours.every((option) => option === props.colour || props.taken.some((other) => other.colour === option));
 
@@ -59,6 +61,7 @@ export function ProfileForm(props: Props) {
 
   return (
     <SavableForm action={formAction} state={state} resetKey={stored} variant="primary" sticky>
+      <Draft id="profile" saved={state?.saved} />
       <div className="flex items-center gap-4 rounded-3xl p-5 text-paper" style={{ backgroundColor: colour }} data-testid="preview">
         <Avatar avatar={avatar} colour="transparent" className="size-24 shrink-0 border-4 border-paper" />
         <p className="flex min-w-0 flex-col gap-1">
@@ -163,11 +166,20 @@ export function ProfileForm(props: Props) {
         ))}
       </fieldset>
 
+      <Field
+        label={t("Allergies")}
+        hint={t("What would make you ill. Whoever cooks sees this first, in red. Leave empty if you have none.")}
+        name="allergies"
+        defaultValue={props.allergies}
+        maxLength={120}
+        placeholder={t("Peanuts, shellfish")}
+      />
+
       <div className="flex flex-col gap-2">
         <Field
           ref={avoids}
           label={t("What you don't eat")}
-          hint={t("Used when suggesting dinners. Leave empty if you eat everything.")}
+          hint={t("What you would rather not have. Used when suggesting dinners. Leave empty if you eat everything.")}
           name="avoids"
           defaultValue={props.avoids}
           maxLength={120}

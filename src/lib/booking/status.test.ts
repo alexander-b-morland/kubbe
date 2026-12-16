@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { instantInZone } from "@/lib/time";
 import type { ResourceRules } from "./rules";
-import { describeNow, describeWhen } from "./status";
+import { translator } from "@/lib/i18n";
+import { describeNow, describeRule, describeWhen } from "./status";
 
 const oslo = "Europe/Oslo";
 const shower: ResourceRules = { slotMinutes: 20, opensAt: 360, closesAt: 1380, maxPerDay: 3, allowBackToBack: false, bookAheadDays: 7 };
@@ -57,5 +58,30 @@ describe("when a booking is", () => {
     expect(describeWhen(at("07:00", "2026-11-18"), at("23:50"), oslo)).toBe("07:00 tomorrow");
     expect(describeWhen(at("07:00", "2026-10-25"), at("23:50", "2026-10-24"), oslo)).toBe("07:00 tomorrow");
     expect(describeWhen(at("07:00", "2026-03-29"), at("00:10", "2026-03-28"), oslo)).toBe("07:00 tomorrow");
+  });
+});
+
+describe("describeRule", () => {
+  const rule = { slotMinutes: 20, maxPerDay: 2, allowBackToBack: false };
+
+  it("says the whole rule as one sentence", () => {
+    expect(describeRule(rule)).toBe("20-minute slots, up to 2 a day each, not two in a row.");
+    expect(describeRule({ ...rule, allowBackToBack: true })).toBe("20-minute slots, up to 2 a day each.");
+  });
+
+  it("leaves out the gap rule when only one a day is allowed", () => {
+    expect(describeRule({ ...rule, maxPerDay: 1 })).toBe("20-minute slots, one a day each.");
+  });
+
+  it("counts whole hours as hours", () => {
+    expect(describeRule({ ...rule, slotMinutes: 120 })).toBe("2-hour slots, up to 2 a day each, not two in a row.");
+  });
+
+  it("has no English left in Norwegian", () => {
+    const nb = translator("nb");
+    for (const variant of [rule, { ...rule, allowBackToBack: true }, { ...rule, maxPerDay: 1 }, { ...rule, slotMinutes: 120 }]) {
+      const text = describeRule(variant, nb);
+      for (const word of ["slots", "up to", "a day", "in a row"]) expect(text).not.toContain(word);
+    }
   });
 });

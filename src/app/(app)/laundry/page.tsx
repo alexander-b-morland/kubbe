@@ -37,6 +37,7 @@ export default async function LaundryPage({ searchParams }: PageProps<"/laundry"
       room={active.kind === "dryer" ? "dryer" : "laundry"}
       label={active.name}
       theme={{ mine: "bg-ochre/30", pen: "var(--color-ink)" }}
+      isAdmin={membership.role === "admin"}
       manageHref={membership.role === "admin" ? `/settings/rules?from=laundry&open=${active.id}#${active.id}` : undefined}
       resource={active}
       household={household}

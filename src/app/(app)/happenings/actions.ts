@@ -5,6 +5,7 @@ import { z } from "zod";
 import { requireExtra } from "@/lib/extras-guard";
 import type { FormState } from "@/lib/form-state";
 import { addHappening, MAX_UPCOMING, removeHappening, setReply, updateHappening } from "@/lib/happenings";
+import { cleanText } from "@/lib/text";
 import { instantInZone, isDay } from "@/lib/time";
 
 export type HappeningState = (FormState & { saved?: boolean }) | undefined;
@@ -18,11 +19,11 @@ function refresh() {
 /** Read a happening out of its form. A string is what is wrong with it. */
 function readHappening(form: FormData, timeZone: string) {
   const values = {
-    title: String(form.get("title") ?? "").replace(/\s+/g, " ").trim(),
+    title: cleanText(form.get("title")),
     day: String(form.get("day") ?? ""),
     time: String(form.get("time") ?? ""),
-    place: String(form.get("place") ?? "").replace(/\s+/g, " ").trim(),
-    details: String(form.get("details") ?? "").trim(),
+    place: cleanText(form.get("place")),
+    details: cleanText(form.get("details"), "lines"),
   };
   const problem = (error: string) => ({ error, values });
   if (!values.title) return problem("Say what the plan is.");
@@ -56,9 +57,9 @@ export async function updateHappeningAction(happeningId: string, _previous: Happ
   if (!z.uuid().safeParse(happeningId).success) return { error: "That has been called off." };
   const read = readHappening(form, household.timeZone);
   if ("error" in read) return read;
-  if (!(await updateHappening(household.id, user.id, happeningId, membership.role === "admin", read.input))) {
-    return { error: "That has been called off, or it is not yours to change." };
-  }
+  const result = await updateHappening(household.id, user.id, happeningId, membership.role === "admin", read.input);
+  if (result === "gone") return { error: "That has been called off." };
+  if (result === "not-yours") return { error: "That is not yours to change. Ask whoever suggested it, or an admin.", values: read.values };
   refresh();
   return { saved: true };
 }
@@ -72,9 +73,8 @@ export async function replyAction(happeningId: string, going: boolean): Promise<
 
 export async function removeHappeningAction(happeningId: string): Promise<HappeningState> {
   const { user, household, membership } = await requireExtra("happenings");
-  if (z.uuid().safeParse(happeningId).success) {
-    await removeHappening(household.id, user.id, happeningId, membership.role === "admin");
-  }
+  const result = z.uuid().safeParse(happeningId).success ? await removeHappening(household.id, user.id, happeningId, membership.role === "admin") : "gone";
+  if (result === "not-yours") return { error: "That is not yours to call off. Ask whoever suggested it, or an admin." };
   refresh();
-  return { saved: true };
+  return result === "gone" ? { error: "That has already been called off." } : { saved: true };
 }

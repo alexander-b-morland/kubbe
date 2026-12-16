@@ -1,4 +1,5 @@
 import { AppNav } from "@/components/app-nav";
+import { UndoToast } from "@/components/ui/undo-toast";
 import { areasFor } from "@/lib/areas";
 import { requireHousehold } from "@/lib/session";
 import { getT } from "@/lib/i18n/server";
@@ -25,6 +26,7 @@ export default async function AppLayout({ children }: LayoutProps<"/">) {
       <div id="content" className="min-h-dvh pb-[calc(6rem+env(safe-area-inset-bottom))] lg:pb-10 lg:pl-56">
         {children}
       </div>
+      <UndoToast />
     </>
   );
 }

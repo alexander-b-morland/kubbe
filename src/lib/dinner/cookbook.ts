@@ -1,6 +1,8 @@
 // Kubbe's own dinner ideas, used when no AI key is set or the AI cannot be reached.
 // Everyday dishes a shared flat can cook for a handful of people.
 
+import { NB_DISHES, NB_INGREDIENTS } from "./cookbook-nb";
+
 export type DishIdea = { title: string; ingredients: string[] };
 
 type Contains = "meat" | "pork" | "fish" | "dairy" | "egg" | "gluten" | "nuts";
@@ -40,6 +42,17 @@ export const COOKBOOK: readonly Recipe[] = [
   { title: "Roasted vegetables with couscous", ingredients: ["Couscous", "Sweet potato", "Courgette", "Red onion", "Chickpeas", "Lemon", "Parsley"], contains: ["gluten"] },
 ];
 
+/**
+ * A dish in the reader's language. The cookbook is written in English; the Norwegian
+ * names of its dishes and ingredients are in cookbook-nb.ts, so a Norwegian household's
+ * shopping list does not get "Grated cheese" beside "ost". A name the table lacks stays
+ * as it is (a test makes sure there is none).
+ */
+export function inLanguage(idea: DishIdea, language: "en" | "nb"): DishIdea {
+  if (language === "en") return idea;
+  return { title: NB_DISHES[idea.title] ?? idea.title, ingredients: idea.ingredients.map((name) => NB_INGREDIENTS[name] ?? name) };
+}
+
 // "taco" and "tacos", "pizza" and "pizzas": compare without a plural s.
 const stem = (word: string) => word.replace(/e?s$/, "");
 
@@ -54,10 +67,13 @@ export function recipeFor(title: string, ruledOutKinds: readonly string[] = []):
   if (wanted.length < 3) return null;
   const edible = COOKBOOK.filter((recipe) => !recipe.contains.some((kind) => ruledOutKinds.includes(kind)));
   const words = wanted.split(/\s+/).filter((word) => word.length >= 4).map(stem);
+  // A Norwegian reader types the Norwegian name: "linsebolognese" finds "Lentil bolognese".
+  const norwegian = (recipe: Recipe) => (NB_DISHES[recipe.title] ?? "").toLowerCase();
   const found =
-    edible.find((recipe) => recipe.title.toLowerCase() === wanted) ??
+    edible.find((recipe) => recipe.title.toLowerCase() === wanted || norwegian(recipe) === wanted) ??
     edible.find((recipe) => recipe.title.toLowerCase().startsWith(wanted) || wanted.startsWith(recipe.title.toLowerCase())) ??
-    edible.find((recipe) => words.length > 0 && words.every((word) => recipe.title.toLowerCase().split(/\s+/).map(stem).includes(word)));
+    edible.find((recipe) => words.length > 0 && words.every((word) => recipe.title.toLowerCase().split(/\s+/).map(stem).includes(word))) ??
+    edible.find((recipe) => norwegian(recipe) !== "" && (norwegian(recipe).startsWith(wanted) || wanted.startsWith(norwegian(recipe))));
   return found ? { title: found.title, ingredients: [...found.ingredients] } : null;
 }
 
